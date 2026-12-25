@@ -1,121 +1,145 @@
+/**
+ * Main UI for आमचें दायज (Our Heritage): upload a short audio clip and view its transcript.
+ */
 import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
 import './App.css'
 
+const MAX_SECONDS = 30
+
+const LANGUAGES = [
+  { code: 'kok-IN', label: 'कोंकणी (Konkani)' },
+  { code: 'mr-IN', label: 'मराठी (Marathi)' },
+  { code: 'hi-IN', label: 'हिंदी (Hindi)' },
+]
+
+function readDuration(file) {
+  return new Promise((resolve) => {
+    const audio = document.createElement('audio')
+    const url = URL.createObjectURL(file)
+    audio.preload = 'metadata'
+    audio.onloadedmetadata = () => {
+      URL.revokeObjectURL(url)
+      resolve(Number.isFinite(audio.duration) ? audio.duration : null)
+    }
+    audio.onerror = () => {
+      URL.revokeObjectURL(url)
+      resolve(null)
+    }
+    audio.src = url
+  })
+}
+
 function App() {
-  const [count, setCount] = useState(0)
+  const [file, setFile] = useState(null)
+  const [language, setLanguage] = useState('kok-IN')
+  const [status, setStatus] = useState('idle')
+  const [error, setError] = useState('')
+  const [longSeconds, setLongSeconds] = useState(null)
+  const [result, setResult] = useState(null)
+
+  async function handleFileChange(event) {
+    const chosen = event.target.files?.[0] ?? null
+    setResult(null)
+    setError('')
+    setLongSeconds(null)
+    setFile(chosen)
+    if (!chosen) return
+
+    const seconds = await readDuration(chosen)
+    if (seconds !== null && seconds > MAX_SECONDS) {
+      setLongSeconds(Math.round(seconds))
+    }
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    if (!file || longSeconds !== null) return
+
+    setStatus('loading')
+    setError('')
+    setResult(null)
+
+    const body = new FormData()
+    body.append('file', file)
+    body.append('language_code', language)
+
+    try {
+      const response = await fetch('/api/recordings/transcribe-preview', { method: 'POST', body })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        throw new Error(data.detail || data.error || 'Something went wrong. Please try again.')
+      }
+      setResult(data)
+    } catch (err) {
+      setError(err.message === 'Failed to fetch' ? 'Cannot reach the server. Is the backend running?' : err.message)
+    } finally {
+      setStatus('idle')
+    }
+  }
+
+  const loading = status === 'loading'
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
+    <main className="app">
+      <header className="app-header">
+        <h1>आमचें दायज</h1>
+        <p className="subtitle">Our Heritage</p>
+      </header>
+
+      <form className="card" onSubmit={handleSubmit}>
+        <h2>Try a short clip</h2>
+        <p className="hint">Clips must be {MAX_SECONDS} seconds or shorter for now. Longer stories are coming soon.</p>
+
+        <label className="field">
+          <span>Language spoken</span>
+          <select value={language} onChange={(e) => setLanguage(e.target.value)} disabled={loading}>
+            {LANGUAGES.map((lang) => (
+              <option key={lang.code} value={lang.code}>
+                {lang.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="field">
+          <span>Audio file</span>
+          <input type="file" accept="audio/*,.m4a,.webm,.opus,.amr" onChange={handleFileChange} disabled={loading} />
+        </label>
+
+        {longSeconds !== null && (
+          <p className="error" role="alert">
+            This clip is {longSeconds} seconds long. For now, please choose a clip of {MAX_SECONDS} seconds or less.
           </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
+        )}
+
+        <button type="submit" className="big-button" disabled={!file || loading || longSeconds !== null}>
+          {loading ? 'Listening…' : 'Show transcript'}
         </button>
-      </section>
 
-      <div className="ticks"></div>
+        {loading && (
+          <p className="status" role="status">
+            Sending the clip to Sarvam. This usually takes a few seconds.
+          </p>
+        )}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+      </form>
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+      {result && (
+        <section className="card result" aria-live="polite">
+          <h2>Transcript</h2>
+          <p className="transcript" lang={result.language_code?.split('-')[0] || undefined}>
+            {result.transcript || '(No speech was detected.)'}
+          </p>
+          <p className="meta">
+            {result.language_code} · {result.duration_seconds} seconds
+          </p>
+        </section>
+      )}
+    </main>
   )
 }
 

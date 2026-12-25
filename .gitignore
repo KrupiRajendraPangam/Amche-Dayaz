@@ -1,17 +1,25 @@
 # Local hackathon planning and agent configuration (not committed)
 docs/HACKATHON_CONTEXT.md
 AGENTS.md
-
-.env
-*.db
-backend/recordings/
-backend/.venv/
-__pycache__/
-
 .agents/
 skills-lock.json
 
+# Secrets
+.env
 
+# Private data: database and family recordings
+*.db
+*.db-journal
+backend/data/
+backend/recordings/
 
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
 
-
+# Frontend (also covered by frontend/.gitignore)
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/

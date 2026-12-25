@@ -1,0 +1,49 @@
+"""SQLAlchemy ORM models for family recordings and unanswered questions."""
+
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db import Base
+
+
+def _uuid() -> str:
+    return str(uuid.uuid4())
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Recording(Base):
+    __tablename__ = "recordings"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    teller_name: Mapped[str] = mapped_column(String(120))
+    language_code: Mapped[str] = mapped_column(String(10))
+    category: Mapped[str] = mapped_column(String(20), index=True)
+    consent_given: Mapped[bool] = mapped_column(Boolean)
+    audio_filename: Mapped[str] = mapped_column(String(255))
+    audio_mime: Mapped[str] = mapped_column(String(100))
+    duration_seconds: Mapped[float | None] = mapped_column(Float)
+    transcript: Mapped[str | None] = mapped_column(Text)
+    english_translation: Mapped[str | None] = mapped_column(Text)
+    transcript_status: Mapped[str] = mapped_column(String(20), default="pending")
+    sarvam_job_id: Mapped[str | None] = mapped_column(String(100))
+    is_sample: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class UnansweredQuestion(Base):
+    __tablename__ = "unanswered_questions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    question_text: Mapped[str] = mapped_column(Text)
+    language_code: Mapped[str | None] = mapped_column(String(10))
+    answered_recording_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("recordings.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
