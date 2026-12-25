@@ -1,0 +1,17 @@
+# Local hackathon planning and agent configuration (not committed)
+docs/HACKATHON_CONTEXT.md
+AGENTS.md
+
+.env
+*.db
+backend/recordings/
+backend/.venv/
+__pycache__/
+
+.agents/
+skills-lock.json
+
+
+
+
+
