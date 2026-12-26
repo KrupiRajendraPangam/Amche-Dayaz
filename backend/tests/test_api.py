@@ -11,7 +11,7 @@ from tests.audio_samples import wav_bytes
 
 client = TestClient(app)
 PREVIEW = "/api/recordings/transcribe-preview"
-MAX_BYTES = 10 * 1024 * 1024
+MAX_BYTES = 25 * 1024 * 1024
 
 
 def preview(data: bytes | None = None, filename: str = "clip.wav", content_type: str = "audio/wav", language=None):
@@ -93,7 +93,7 @@ def test_empty_file_is_refused(fake_sarvam):
     assert fake_sarvam.calls == []
 
 
-def test_file_over_10_mb_is_refused_before_any_decoding(fake_sarvam):
+def test_file_over_25_mb_is_refused_before_any_decoding(fake_sarvam):
     response = preview(data=b"\x00" * (MAX_BYTES + 1), filename="big.wav")
 
     assert response.status_code == 413

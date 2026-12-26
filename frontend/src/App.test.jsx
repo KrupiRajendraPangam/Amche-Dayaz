@@ -1,40 +1,48 @@
 /**
- * Tests for the Stage 1 upload screen: layout, the 30-second check, and the transcript, loading and error states.
- * The network is faked with a stubbed fetch, and audio length is faked because jsdom cannot load audio.
+ * Tests for the Stage 2 story screen: recording form, saved list, filters, and transcript editing.
+ * The network is faked with a stubbed fetch.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App.jsx'
 
-// Makes the browser's <audio> element report the given length.
-function fakeAudioLength(seconds) {
-  const realCreateElement = document.createElement.bind(document)
-  vi.spyOn(document, 'createElement').mockImplementation((tag, options) => {
-    if (tag !== 'audio') return realCreateElement(tag, options)
-    const audio = { duration: seconds }
-    // Loading starts when src is set, so fire the metadata callback right after that.
-    Object.defineProperty(audio, 'src', {
-      set() {
-        queueMicrotask(() => audio.onloadedmetadata?.())
-      },
-    })
-    return audio
-  })
+const savedStory = {
+  id: 'rec-1',
+  teller_name: 'Aai',
+  language_code: 'kok-IN',
+  category: 'story',
+  transcript: 'नमस्कार',
+  english_translation: 'Hello',
+  transcript_status: 'ready',
+  duration_seconds: 4.2,
+  audio_url: '/api/recordings/rec-1/audio',
 }
 
-function chooseFile(name = 'story.wav') {
-  const file = new File(['audio'], name, { type: 'audio/wav' })
-  return userEvent.upload(screen.getByLabelText(/audio file/i), file)
+function jsonResponse(body, ok = true) {
+  return { ok, json: async () => body }
 }
 
-function submitButton() {
-  return screen.getByRole('button', { name: /show transcript|listening/i })
+async function openBookSection(name) {
+  await userEvent.click(screen.getAllByRole('button', { name: 'Book' })[0])
+  await screen.findAllByText(/open the book, then choose|turn the page, then choose what you want to read|no pages yet/i)
+  if (!screen.queryByRole('button', { name })) {
+    const turns = screen.getAllByRole('button', { name: 'Turn the page' })
+    await userEvent.click(turns[turns.length - 1])
+  }
+  await userEvent.click(await screen.findByRole('button', { name }))
 }
 
 beforeEach(() => {
-  URL.createObjectURL = vi.fn(() => 'blob:test-clip')
-  URL.revokeObjectURL = vi.fn()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url) => {
+      if (String(url).startsWith('/api/recordings') && !String(url).includes('/audio')) {
+        return jsonResponse([])
+      }
+      return jsonResponse({})
+    }),
+  )
 })
 
 afterEach(() => {
@@ -43,147 +51,123 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('upload screen', () => {
-  it('shows the title and keeps the button disabled until a file is chosen', () => {
+describe('story screen', () => {
+  it('shows the title and a record button', async () => {
     render(<App />)
 
-    expect(screen.getByRole('heading', { name: 'आमचें दायज' })).toBeTruthy()
-    expect(screen.getByText(/30 seconds or shorter/i)).toBeTruthy()
-    expect(submitButton().disabled).toBe(true)
+    expect(screen.getByRole('heading', { level: 1, name: 'आमचें दायज' })).toBeTruthy()
+    expect(screen.getByText(/keep what is fading, for the next generation/i)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /record a new page/i })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: /ask the family book/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /speak a question/i })).toBeTruthy()
+    expect(await screen.findByText(/no pages yet/i)).toBeTruthy()
   })
 
-  it('offers Konkani, Marathi and Hindi, with Konkani selected by default', () => {
+  it('opens the first record step with a consent checkbox and no passcode field', async () => {
     render(<App />)
+    await userEvent.click(screen.getByRole('button', { name: /record a new page/i }))
 
-    const select = screen.getByLabelText(/language spoken/i)
-    expect(select.value).toBe('kok-IN')
-    const codes = [...select.options].map((option) => option.value)
-    expect(codes).toEqual(['kok-IN', 'mr-IN', 'hi-IN'])
+    expect(screen.getByText(/step 1 of 4/i)).toBeTruthy()
+    expect(screen.getByLabelText(/teller's name/i)).toBeTruthy()
+    expect(screen.getByLabelText(/language spoken/i).value).toBe('kok-IN')
+    expect(screen.getByLabelText(/this page is a/i)).toBeTruthy()
+    expect(screen.queryByLabelText(/edit passcode/i)).toBeNull()
+    expect(screen.getByLabelText(/teller has agreed/i)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /continue to record/i }).disabled).toBe(true)
   })
 
-  it('enables the button once a short clip is chosen', async () => {
-    fakeAudioLength(12)
-    render(<App />)
-
-    await chooseFile()
-
-    await waitFor(() => expect(submitButton().disabled).toBe(false))
-  })
-
-  it('shows the transcript returned by the server', async () => {
-    fakeAudioLength(4.2)
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ transcript: 'नमस्ते', language_code: 'kok-IN', duration_seconds: 4.2 }),
+  it('lists a saved story with its transcript and English translation', async () => {
+    fetch.mockImplementation(async (url) => {
+      if (String(url) === '/api/recordings') return jsonResponse([savedStory])
+      return jsonResponse({})
     })
-    vi.stubGlobal('fetch', fetchMock)
     render(<App />)
+    await openBookSection('Stories')
 
-    await chooseFile()
-    await userEvent.click(submitButton())
-
-    expect(await screen.findByText('नमस्ते')).toBeTruthy()
-    expect(screen.getByText('kok-IN · 4.2 seconds')).toBeTruthy()
-
-    const [url, options] = fetchMock.mock.calls[0]
-    expect(url).toBe('/api/recordings/transcribe-preview')
-    expect(options.body.get('language_code')).toBe('kok-IN')
-    expect(options.body.get('file')).toBeTruthy()
+    expect(await screen.findByText('Told by Aai')).toBeTruthy()
+    expect(screen.getByText('नमस्कार')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /show english/i }))
+    expect(screen.getByText(/Hello/)).toBeTruthy()
   })
 
-  it('sends the language the user picked', async () => {
-    fakeAudioLength(3)
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ transcript: 'नमस्कार', language_code: 'hi-IN', duration_seconds: 3 }),
+  it('shows an empty part when that category has no recordings', async () => {
+    fetch.mockImplementation(async (url) => {
+      if (String(url) === '/api/recordings') return jsonResponse([savedStory])
+      return jsonResponse({})
     })
-    vi.stubGlobal('fetch', fetchMock)
     render(<App />)
+    await openBookSection('Recipes')
 
-    await userEvent.selectOptions(screen.getByLabelText(/language spoken/i), 'hi-IN')
-    await chooseFile()
-    await userEvent.click(submitButton())
-
-    await screen.findByText('नमस्कार')
-    expect(fetchMock.mock.calls[0][1].body.get('language_code')).toBe('hi-IN')
+    expect(await screen.findByText(/nothing has been recorded here yet/i)).toBeTruthy()
   })
 
-  it('refuses a clip longer than 30 seconds and never calls the server', async () => {
-    fakeAudioLength(45)
-    const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
-    render(<App />)
-
-    await chooseFile('long-story.wav')
-
-    expect((await screen.findByRole('alert')).textContent).toContain('This clip is 45 seconds long')
-    expect(submitButton().disabled).toBe(true)
-    expect(fetchMock).not.toHaveBeenCalled()
-  })
-
-  it('shows a loading message while the server works', async () => {
-    fakeAudioLength(4)
-    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
-    render(<App />)
-
-    await chooseFile()
-    await userEvent.click(submitButton())
-
-    expect(await screen.findByRole('status')).toBeTruthy()
-    expect(submitButton().textContent).toBe('Listening…')
-  })
-
-  it('shows the server error message in plain language', async () => {
-    fakeAudioLength(4)
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: false,
-        json: async () => ({ detail: 'Sarvam credits have run out. Add credits and try again.' }),
-      }),
-    )
-    render(<App />)
-
-    await chooseFile()
-    await userEvent.click(submitButton())
-
-    expect((await screen.findByRole('alert')).textContent).toContain('credits have run out')
-  })
-
-  it('explains when the backend cannot be reached', async () => {
-    fakeAudioLength(4)
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
-    render(<App />)
-
-    await chooseFile()
-    await userEvent.click(submitButton())
-
-    expect((await screen.findByRole('alert')).textContent).toContain('Cannot reach the server')
-  })
-
-  it('still submits when the browser cannot read the audio length (the server checks it instead)', async () => {
-    const realCreateElement = document.createElement.bind(document)
-    vi.spyOn(document, 'createElement').mockImplementation((tag, options) => {
-      if (tag !== 'audio') return realCreateElement(tag, options)
-      const audio = { duration: NaN }
-      Object.defineProperty(audio, 'src', {
-        set() {
-          queueMicrotask(() => audio.onerror?.())
-        },
-      })
-      return audio
+  it('saves an uploaded story after consent, without a passcode', async () => {
+    fetch.mockImplementation(async (url, options) => {
+      if (options?.method === 'POST' && String(url) === '/api/recordings') return jsonResponse(savedStory)
+      if (String(url) === '/api/recordings') return jsonResponse([savedStory])
+      return jsonResponse([])
     })
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ transcript: 'ठीक', language_code: 'mr-IN', duration_seconds: 2 }),
-    })
-    vi.stubGlobal('fetch', fetchMock)
     render(<App />)
+    await userEvent.click(screen.getByRole('button', { name: /record a new page/i }))
+    await userEvent.type(screen.getByLabelText(/teller's name/i), 'Aai')
+    await userEvent.click(screen.getByLabelText(/teller has agreed/i))
+    await userEvent.click(screen.getByRole('button', { name: /continue to record/i }))
 
-    await chooseFile()
-    await userEvent.click(submitButton())
+    const file = new File(['audio'], 'story.wav', { type: 'audio/wav' })
+    await userEvent.upload(screen.getByLabelText(/upload an audio file/i), file)
+    await userEvent.click(screen.getByRole('button', { name: /this recording is good/i }))
+    await userEvent.click(screen.getByRole('button', { name: /save this page/i }))
 
-    expect(await screen.findByText('ठीक')).toBeTruthy()
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText(/turn the page, then choose what you want to read/i)).toBeTruthy()
+    const saveCall = fetch.mock.calls.find(([url, options]) => options?.method === 'POST' && String(url) === '/api/recordings')
+    expect(saveCall[1].headers).toBeUndefined()
+    expect(saveCall[1].body.get('consent_given')).toBe('true')
+    expect(saveCall[1].body.get('teller_name')).toBe('Aai')
+    expect(saveCall[1].body.get('source')).toBe('upload')
+  })
+
+  it('reprocesses a saved story from the original audio', async () => {
+    fetch.mockImplementation(async (url, options) => {
+      if (options?.method === 'POST' && String(url) === '/api/recordings/rec-1/reprocess') {
+        return jsonResponse({ ...savedStory, transcript: 'पूर्ण गोष्ट', english_translation: 'Full story' })
+      }
+      if (String(url) === '/api/recordings') {
+        const reprocessed = fetch.mock.calls.some(
+          ([called, callOptions]) => callOptions?.method === 'POST' && String(called) === '/api/recordings/rec-1/reprocess',
+        )
+        return jsonResponse([
+          reprocessed ? { ...savedStory, transcript: 'पूर्ण गोष्ट', english_translation: 'Full story' } : savedStory,
+        ])
+      }
+      return jsonResponse({})
+    })
+    render(<App />)
+    await openBookSection('Stories')
+
+    expect(await screen.findByText('नमस्कार')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /reprocess audio/i }))
+
+    expect(await screen.findByText('पूर्ण गोष्ट')).toBeTruthy()
+  })
+
+  it('shows the server error when saving fails', async () => {
+    fetch.mockImplementation(async (url, options) => {
+      if (options?.method === 'POST') {
+        return jsonResponse({ detail: 'Please confirm that the teller has agreed to this recording.' }, false)
+      }
+      return jsonResponse([])
+    })
+    render(<App />)
+    await userEvent.click(screen.getByRole('button', { name: /record a new page/i }))
+    await userEvent.type(screen.getByLabelText(/teller's name/i), 'Aai')
+    await userEvent.click(screen.getByLabelText(/teller has agreed/i))
+    await userEvent.click(screen.getByRole('button', { name: /continue to record/i }))
+
+    const file = new File(['audio'], 'story.wav', { type: 'audio/wav' })
+    await userEvent.upload(screen.getByLabelText(/upload an audio file/i), file)
+    await userEvent.click(screen.getByRole('button', { name: /this recording is good/i }))
+    await userEvent.click(screen.getByRole('button', { name: /save this page/i }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('agreed')
   })
 })

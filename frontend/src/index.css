@@ -1,31 +1,21 @@
 :root {
-  --bg: #fdf8f1;
-  --surface: #ffffff;
-  --text: #2b2118;
-  --muted: #6b5d4f;
-  --border: #d9cbb8;
-  --accent: #a4411f;
+  --green: #264e33;
+  --green-deep: #1b3824;
+  --terracotta: #ca5f35;
+  --marigold: #d99a29;
+  --cream: #fbf6ee;
+  --paper: #f7cfab;
+  --ink: #1c2a22;
+  --muted: #5c5348;
+  --line: #d7c4b0;
   --error: #9b1c1c;
   --error-bg: #fde8e8;
 
-  font-family: 'Noto Sans', 'Noto Sans Devanagari', system-ui, sans-serif;
+  font-family: 'Noto Sans', 'Noto Sans Devanagari', 'Nirmala UI', sans-serif;
   font-size: 18px;
   line-height: 1.5;
-  color: var(--text);
-  background: var(--bg);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1d1712;
-    --surface: #2a221b;
-    --text: #f4ece2;
-    --muted: #c2b3a2;
-    --border: #4a3d31;
-    --accent: #e07a4f;
-    --error: #ffb4b4;
-    --error-bg: #4a1f1f;
-  }
+  color: var(--ink);
+  background: var(--cream);
 }
 
 * {
@@ -35,4 +25,20 @@
 body {
   margin: 0;
   min-height: 100vh;
+  background: var(--cream);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid var(--marigold);
+  outline-offset: 2px;
 }

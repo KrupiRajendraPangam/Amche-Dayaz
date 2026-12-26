@@ -9,7 +9,10 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      '/api': process.env.API_TARGET || 'http://127.0.0.1:8000',
+      '/api': {
+        target: process.env.API_TARGET || 'http://127.0.0.1:8000',
+        ws: true,
+      },
     },
     // File-change events from Windows bind mounts do not reach the container.
     watch: { usePolling: true },

@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
@@ -68,3 +69,39 @@ def audio_duration_seconds(path: Path) -> float:
         raise HTTPException(400, "Could not work out how long this audio is.")
     hours, minutes, seconds = matches[-1]
     return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+
+def convert_to_pcm16k(path: Path) -> bytes:
+    """Decode any accepted recording to 16 kHz mono 16-bit PCM for Saaras realtime."""
+    decoded = subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-i", str(path),
+            "-ac", "1", "-ar", "16000", "-f", "s16le", "-",
+        ],
+        capture_output=True, timeout=180,
+    )
+    if decoded.returncode != 0 or not decoded.stdout:
+        raise HTTPException(400, "Could not prepare this audio for transcription.")
+    return decoded.stdout
+
+
+def split_audio_for_rest(path: Path, chunk_seconds: float = 29.0) -> list[bytes]:
+    """Cut a long upload into WAV pieces that each fit the 30-second REST limit."""
+    with tempfile.TemporaryDirectory() as tmp:
+        pattern = str(Path(tmp) / "chunk-%03d.wav")
+        split = subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-i", str(path),
+                "-ac", "1", "-ar", "16000",
+                "-f", "segment", "-segment_time", str(chunk_seconds),
+                "-reset_timestamps", "1",
+                pattern,
+            ],
+            capture_output=True, timeout=180,
+        )
+        if split.returncode != 0:
+            raise HTTPException(400, "Could not split this audio for transcription.")
+        chunks = [chunk.read_bytes() for chunk in sorted(Path(tmp).glob("chunk-*.wav"))]
+    if not chunks:
+        raise HTTPException(400, "Could not split this audio for transcription.")
+    return chunks

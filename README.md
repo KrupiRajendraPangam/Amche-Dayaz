@@ -8,8 +8,8 @@ The app only answers from saved family recordings. It never invents traditions a
 
 | Sarvam product | What it does in the app |
 | --- | --- |
-| Saaras v4 (speech-to-text) | Transcribes recordings in Konkani (`kok-IN`), Marathi and Hindi |
-| Sarvam Translate *(coming)* | Adds an English version of each transcript |
+| Saaras v4 (speech-to-text) | Shows a live transcript preview while recording, and transcribes saved stories in Konkani (`kok-IN`), Marathi and Hindi. Microphone recordings are transcribed from the saved audio with the realtime WebSocket. Uploads use the REST API; uploads longer than 30 seconds are split into REST pieces and joined. |
+| Sarvam Translate | Adds an English version of each transcript, and updates it when the transcript is edited |
 | Sarvam 105B *(coming)* | Finds which saved recordings answer a question |
 | Bulbul *(coming)* | Speaks short app messages in Hindi, Marathi or English |
 
@@ -33,7 +33,7 @@ frontend/   React + Vite web app (mobile-first)
 cp .env.example .env
 ```
 
-Open `.env` and set `SARVAM_API_KEY` and `EDIT_PASSCODE`.
+Open `.env` and set `SARVAM_API_KEY`. `EDIT_PASSCODE` can stay as a placeholder for now: the hackathon demo lets anyone save and edit stories.
 
 ### 2. Start the app
 
@@ -61,11 +61,19 @@ Sarvam is faked in the tests, so they need no API key and use no credits.
 
 ## Using the app
 
-1. Choose the language spoken in the clip (Konkani is the default).
-2. Pick an audio file of **30 seconds or less** (WAV, MP3, M4A, OGG, OPUS, WebM, FLAC, AAC or AMR, up to 10 MB).
-3. Press **Show transcript**.
+1. Press **Record a story**.
+2. Choose the language spoken, then record with the microphone or upload an audio file (WAV, MP3, M4A, OGG, OPUS, WebM, FLAC, AAC or AMR, up to 25 MB and 2 hours).
+3. While recording you can **Stop** or **Cancel**. After stopping you can play the clip, **Record again**, or **Discard**. A live transcript preview appears while the person speaks.
+4. Enter the teller's name and category, and tick **The teller has agreed**.
+5. Press **Save story**. The saved transcript and English translation appear when they are ready. The live preview is only a guide; the archive transcript is made from the stored recording.
+6. Use the category filters to browse stories. Open a story to play the original audio, or edit the transcript. Editing updates the English translation.
+7. Press **Reprocess audio** to transcribe a saved story again from the original recording.
 
-Longer stories, in-browser recording, translation and question answering are coming in the next updates.
+If transcription fails, the audio is kept and you can press **Retry transcript**.
+
+Question answering is coming in the next update.
+
+On a phone, open the app over HTTPS if you want to use the microphone. Browsers block microphone access on plain HTTP except on `localhost`.
 
 ## License
 

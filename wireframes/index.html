@@ -1,0 +1,1325 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>आमचें दायज wireframe</title>
+    <style>
+      :root {
+        --ink: #222;
+        --muted: #555;
+        --line: #888;
+        --paper: #f4f4f4;
+        --card: #fff;
+        --fill: #e6e6e6;
+        --dark: #333;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        background: #d0d0d0;
+        color: var(--ink);
+        font-family: "Noto Sans", "Noto Sans Devanagari", "Nirmala UI", sans-serif;
+        font-size: 18px;
+        line-height: 1.5;
+      }
+
+      button, input, select, textarea { font: inherit; }
+
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible,
+      textarea:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #111;
+        outline-offset: 2px;
+      }
+
+      .review-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        padding: 12px 16px;
+        background: #222;
+        color: #fff;
+      }
+
+      .review-bar p {
+        margin: 0;
+        width: 100%;
+        color: #ddd;
+        font-size: 1rem;
+      }
+
+      .review-bar button,
+      .size-switch button {
+        min-height: 48px;
+        padding: 8px 14px;
+        border: 2px solid #fff;
+        background: transparent;
+        color: #fff;
+        cursor: pointer;
+      }
+
+      .review-bar button.active,
+      .size-switch button.active {
+        background: #fff;
+        color: #222;
+      }
+
+      .stage {
+        display: flex;
+        justify-content: center;
+        padding: 20px 12px 40px;
+      }
+
+      .device {
+        background: var(--paper);
+        border: 2px solid #444;
+        min-height: 720px;
+        overflow: hidden;
+        position: relative;
+      }
+
+      .device.phone { width: 375px; height: 812px; }
+      .device.desktop { width: 1280px; height: 860px; }
+
+      .app {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .top {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 16px;
+        border-bottom: 2px solid var(--line);
+        background: var(--card);
+      }
+
+      .top img {
+        width: 48px;
+        height: 48px;
+        filter: grayscale(1);
+      }
+
+      .top h1 { margin: 0; font-size: 1.25rem; }
+      .top p { margin: 0; color: var(--muted); font-size: 1rem; }
+
+      .desk-nav {
+        display: none;
+        gap: 8px;
+        margin-left: auto;
+      }
+
+      .desktop .desk-nav { display: flex; }
+
+      .desk-nav button,
+      .bottom-nav button,
+      .big,
+      .choice,
+      .row-btn,
+      .page-btn,
+      .quiet {
+        min-height: 48px;
+        cursor: pointer;
+      }
+
+      .desk-nav button {
+        border: 2px solid var(--line);
+        background: var(--card);
+        padding: 8px 12px;
+      }
+
+      .desk-nav button.active,
+      .bottom-nav button.active {
+        background: var(--dark);
+        color: #fff;
+        border-color: var(--dark);
+      }
+
+      .screen {
+        flex: 1;
+        padding: 16px;
+        overflow: auto;
+      }
+
+      .phone .screen { padding-bottom: 88px; }
+
+      h2 { margin: 0 0 8px; font-size: 1.5rem; }
+      h3 { margin: 16px 0 8px; font-size: 1.15rem; }
+
+      .lead { margin: 0 0 16px; }
+
+      .big {
+        width: 100%;
+        border: 2px solid var(--dark);
+        background: var(--dark);
+        color: #fff;
+        font-weight: 700;
+        font-size: 1.2rem;
+        padding: 12px;
+      }
+
+      .big.secondary {
+        background: var(--card);
+        color: var(--ink);
+      }
+
+      .stack { display: grid; gap: 12px; }
+      .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+      .choice, .row-btn, .page-btn, .quiet {
+        width: 100%;
+        text-align: left;
+        border: 2px solid var(--line);
+        background: var(--card);
+        padding: 12px;
+      }
+
+      .page-btn {
+        text-align: center;
+        font-weight: 700;
+      }
+
+      .page-btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      .quiet {
+        text-align: center;
+        background: transparent;
+        border-style: dashed;
+      }
+
+      .card {
+        border: 2px solid var(--line);
+        background: var(--card);
+        padding: 14px;
+      }
+
+      .muted { color: var(--muted); margin: 0; }
+
+      .field { display: grid; gap: 6px; margin-bottom: 12px; font-weight: 700; }
+      .field input, .field select, .field textarea {
+        min-height: 48px;
+        padding: 10px;
+        border: 2px solid var(--line);
+        background: #fff;
+        font-weight: 400;
+      }
+
+      .check {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        min-height: 48px;
+        font-weight: 700;
+      }
+
+      .check input { width: 24px; height: 24px; }
+
+      .closed-book {
+        display: grid;
+        grid-template-columns: 18px 1fr 14px;
+        min-height: 280px;
+        border: 2px solid #111;
+        background: #2b2b2b;
+        box-shadow: 8px 10px 0 #9a9a9a;
+      }
+
+      .closed-book .spine {
+        background: #1a1a1a;
+        border-right: 2px solid #111;
+      }
+
+      .closed-book .front {
+        display: grid;
+        gap: 8px;
+        align-content: center;
+        padding: 16px 14px;
+        background: #3a3a3a;
+        color: #fff;
+        text-align: center;
+      }
+
+      .closed-book .front h2,
+      .closed-book .front .lead,
+      .closed-book .front .muted { color: #fff; }
+
+      .closed-book .front .big.secondary {
+        background: #fff;
+        color: #222;
+      }
+
+      .closed-book img {
+        width: 72px;
+        height: 72px;
+        margin: 0 auto;
+        filter: grayscale(1);
+      }
+
+      .closed-book .page-block {
+        background: repeating-linear-gradient(
+          to right,
+          #f2f2f2 0 2px,
+          #cfcfcf 2px 3px
+        );
+        border-left: 2px solid #111;
+      }
+
+      .steps {
+        margin: 0 0 12px;
+        font-weight: 700;
+      }
+
+      .player {
+        display: grid;
+        gap: 8px;
+        padding: 16px;
+        border: 2px solid var(--dark);
+        background: var(--fill);
+      }
+
+      .player .bar {
+        height: 12px;
+        background: #bbb;
+        border: 1px solid #666;
+      }
+
+      .player .bar span {
+        display: block;
+        width: 35%;
+        height: 100%;
+        background: #333;
+      }
+
+      .transcript {
+        font-size: 1.25rem;
+        white-space: pre-wrap;
+        margin: 0;
+      }
+
+      .bottom-nav {
+        display: none;
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        grid-template-columns: repeat(4, 1fr);
+        border-top: 2px solid var(--line);
+        background: var(--card);
+      }
+
+      .phone .bottom-nav { display: grid; }
+
+      .bottom-nav button {
+        border: 0;
+        border-right: 1px solid var(--line);
+        background: var(--card);
+        padding: 8px 4px;
+      }
+
+      .desk-home {
+        display: grid;
+        gap: 16px;
+      }
+
+      .desktop .desk-home {
+        grid-template-columns: 0.95fr 1.05fr;
+        align-items: start;
+      }
+
+      .book-shell { display: grid; gap: 10px; }
+
+      .book-help { margin: 0; }
+
+      .real-book {
+        position: relative;
+        padding: 10px 16px 12px 18px;
+        background: #2f2f2f;
+        border: 2px solid #111;
+        box-shadow: 10px 12px 0 #8d8d8d;
+        perspective: 1600px;
+      }
+
+      .real-book::before {
+        content: "";
+        position: absolute;
+        top: 8px;
+        bottom: 8px;
+        left: 8px;
+        width: 8px;
+        background: #1c1c1c;
+      }
+
+      .page-stack {
+        position: absolute;
+        top: 14px;
+        right: 6px;
+        bottom: 14px;
+        width: 10px;
+        background: repeating-linear-gradient(
+          to right,
+          #f4f4f4 0 2px,
+          #c8c8c8 2px 3px
+        );
+        border: 1px solid #777;
+      }
+
+      .book-spread {
+        position: relative;
+        display: grid;
+        height: 470px;
+        background: #f7f7f7;
+        border: 1px solid #bbb;
+        overflow: hidden;
+      }
+
+      .desktop .book-spread {
+        grid-template-columns: 1fr 1fr;
+      }
+
+      .desktop .book-spread::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 50%;
+        width: 18px;
+        margin-left: -9px;
+        background: linear-gradient(to right, #d0d0d0, #f7f7f7 45%, #bdbdbd 50%, #f7f7f7 55%, #d0d0d0);
+        pointer-events: none;
+      }
+
+      .book-page {
+        height: 470px;
+        min-height: 470px;
+        display: flex;
+        flex-direction: column;
+        background:
+          linear-gradient(to right, rgba(0,0,0,0.06), transparent 18px),
+          #f7f7f7;
+      }
+
+      .desktop .book-page:last-child {
+        background:
+          linear-gradient(to left, rgba(0,0,0,0.06), transparent 18px),
+          #f7f7f7;
+      }
+
+      .book-page .page-body {
+        padding: 12px 16px 8px;
+        overflow: hidden;
+        flex: 1;
+      }
+
+      .book-player {
+        display: grid;
+        gap: 6px;
+        margin: 8px 0;
+      }
+
+      .book-page h2 { font-size: 1.25rem; margin-bottom: 4px; }
+      .book-page .transcript { font-size: 1.1rem; }
+
+      .continued {
+        margin: 0 0 8px;
+        font-weight: 700;
+      }
+
+      .category-list {
+        display: grid;
+        gap: 8px;
+        margin-top: 8px;
+      }
+
+      .flip-leaf {
+        position: absolute;
+        top: 10px;
+        bottom: 12px;
+        background: #f7f7f7;
+        border: 1px solid #999;
+        overflow: hidden;
+        pointer-events: none;
+        z-index: 4;
+        backface-visibility: hidden;
+        box-shadow: -8px 0 16px rgba(0,0,0,0.18);
+      }
+
+      .phone .flip-leaf {
+        left: 18px;
+        right: 16px;
+        transform-origin: left center;
+      }
+
+      .desktop .flip-leaf.next {
+        left: 50%;
+        right: 16px;
+        transform-origin: left center;
+      }
+
+      .desktop .flip-leaf.prev {
+        left: 18px;
+        right: 50%;
+        transform-origin: right center;
+      }
+
+      .flip-leaf .book-page { min-height: 100%; }
+      .flip-leaf .page-body { max-height: none; }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .flip-leaf.next { animation: flip-next 0.55s ease-in forwards; }
+        .flip-leaf.prev { animation: flip-prev 0.55s ease-in forwards; }
+      }
+
+      @keyframes flip-next {
+        from { transform: rotateY(0deg); }
+        to { transform: rotateY(-180deg); }
+      }
+
+      @keyframes flip-prev {
+        from { transform: rotateY(0deg); }
+        to { transform: rotateY(180deg); }
+      }
+
+      .page-corner {
+        position: absolute;
+        z-index: 5;
+        width: 72px;
+        height: 72px;
+        min-height: 48px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        cursor: pointer;
+      }
+
+      .page-corner.next {
+        right: 16px;
+        bottom: 12px;
+      }
+
+      .page-corner.prev {
+        left: 18px;
+        bottom: 12px;
+      }
+
+      .page-corner span {
+        position: absolute;
+        right: 0;
+        bottom: 0;
+        width: 56px;
+        height: 56px;
+        display: grid;
+        place-items: end;
+        padding: 0 8px 8px 0;
+        background: linear-gradient(135deg, transparent 48%, #e4e4e4 49%, #fff 50%);
+        border-left: 1px solid #aaa;
+        border-top: 1px solid #aaa;
+        font-size: 1rem;
+        font-weight: 700;
+      }
+
+      .page-corner.prev span {
+        left: 0;
+        right: auto;
+        place-items: end start;
+        padding: 0 0 8px 8px;
+        background: linear-gradient(225deg, transparent 48%, #e4e4e4 49%, #fff 50%);
+        border-left: 0;
+        border-right: 1px solid #aaa;
+      }
+
+      .page-corner:disabled { display: none; }
+
+      .cover {
+        text-align: center;
+        padding: 28px 12px;
+      }
+
+      .cover img {
+        width: 112px;
+        height: 112px;
+        filter: grayscale(1);
+      }
+
+      .kicker {
+        margin: 0 0 8px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+      }
+
+      .page-foot {
+        border-top: 2px solid var(--line);
+        padding: 8px 12px;
+        text-align: center;
+      }
+
+      .state-grid { display: grid; gap: 12px; }
+      .desktop .state-grid { grid-template-columns: 1fr 1fr; }
+    </style>
+  </head>
+  <body>
+    <div class="review-bar">
+      <strong>Wireframe review</strong>
+      <div class="size-switch">
+        <button type="button" data-size="phone" class="active">Phone 375px</button>
+        <button type="button" data-size="desktop">Desktop 1280px</button>
+      </div>
+      <button type="button" data-jump="home">Home</button>
+      <button type="button" data-jump="answer">Answer</button>
+      <button type="button" data-jump="record">Record</button>
+      <button type="button" data-jump="book">Family Book</button>
+      <button type="button" data-jump="questions">Questions</button>
+      <button type="button" data-jump="states">States</button>
+      <p>Review only. Ask, matching an answer, Questions, and Delete need backend work. Passcode is left out. The app below should be understandable by looking at it.</p>
+    </div>
+
+    <div class="stage">
+      <div class="device phone" id="device">
+        <div class="app">
+          <header class="top">
+            <img src="../frontend/public/logo-512.png" alt="आमचें दायज logo" />
+            <div>
+              <h1>आमचें दायज</h1>
+              <p>Keep what is fading, for the next generation</p>
+            </div>
+            <nav class="desk-nav" aria-label="Main">
+              <button type="button" data-jump="home">Home</button>
+              <button type="button" data-jump="book">Book</button>
+              <button type="button" data-jump="record">Record</button>
+              <button type="button" data-jump="questions">Questions</button>
+            </nav>
+          </header>
+          <main class="screen" id="screen"></main>
+          <nav class="bottom-nav" aria-label="Main">
+            <button type="button" data-jump="home">Home</button>
+            <button type="button" data-jump="book">Book</button>
+            <button type="button" data-jump="record">Record</button>
+            <button type="button" data-jump="questions">Questions</button>
+          </nav>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const categoryOrder = ['Ritual', 'Culture', 'Recipe', 'Story']
+      const categoryName = {
+        Ritual: 'Rituals',
+        Culture: 'Culture',
+        Recipe: 'Recipes',
+        Story: 'Stories',
+      }
+
+      const stories = [
+        { id: 'r1', category: 'Ritual', teller: 'Aai', date: '12 Dec 2026', text: 'On Christmas morning we light the lamp first, then the children ask for a blessing.', english: 'On Christmas morning we light the lamp first, then the children ask for a blessing.' },
+        { id: 'c1', category: 'Culture', teller: 'Aai', date: '14 Dec 2026', text: 'In our house the eldest daughter keeps the family book of songs.', english: 'In our house the eldest daughter keeps the family book of songs.' },
+        { id: 'p1', category: 'Recipe', teller: 'Aaji', date: '18 Dec 2026', text: 'For kuswar, roast the rava slowly until it smells like ghee and nuts.', english: 'For kuswar, roast the rava slowly until it smells like ghee and nuts.' },
+        { id: 's1', category: 'Story', teller: 'Unknown', date: '26 Dec 2026', text: 'आमी तेणी कोल्याच्यो काणयो सांगतालीं. The fox asked everyone to stay inside, then ate the feast alone. After the meal he hid the empty pots. When the others came back, the house was quiet. The telling goes on with the warning about the tiger, the children listening by the lamp, and the last line that the fox must not be trusted at a feast.', english: 'We used to tell fox stories. The fox asked everyone to stay inside, then ate the feast alone. After the meal he hid the empty pots. When the others came back, the house was quiet.' },
+      ]
+
+      const questions = [
+        'How do we make the Christmas kuswar?',
+        'What do we do on the morning of the feast?',
+        'Who keeps the family songs?',
+      ]
+
+      const state = {
+        size: 'phone',
+        screen: 'home',
+        recordStep: 1,
+        bookPage: 0,
+        flip: null,
+        flipTo: null,
+        flipToken: 0,
+        showEnglish: false,
+        playing: false,
+        playingId: '',
+        askMode: '',
+        typedQuestion: '',
+        emptyBook: false,
+        bookSection: '',
+      }
+
+      const device = document.getElementById('device')
+      const screen = document.getElementById('screen')
+
+      function orderedStories() {
+        return [...stories].sort((a, b) => categoryOrder.indexOf(a.category) - categoryOrder.indexOf(b.category))
+      }
+
+      function splitText(text, limit) {
+        const words = text.split(/\s+/).filter(Boolean)
+        const chunks = []
+        let current = ''
+        words.forEach((word) => {
+          const next = current ? current + ' ' + word : word
+          if (current && next.length > limit) {
+            chunks.push(current)
+            current = word
+          } else {
+            current = next
+          }
+        })
+        if (current) chunks.push(current)
+        return chunks.length ? chunks : ['']
+      }
+
+      function storyBody(story) {
+        if (!state.showEnglish) return story.text
+        return story.text + ' English: ' + story.english
+      }
+
+      function pagesForStory(story) {
+        const firstLimit = state.size === 'phone' ? 110 : 220
+        const nextLimit = state.size === 'phone' ? 160 : 400
+        const chunks = splitText(storyBody(story), firstLimit)
+        const pages = [{ type: 'story', story, part: 0, parts: 1, text: chunks[0] }]
+        const rest = chunks.slice(1).join(' ')
+        if (rest) {
+          splitText(rest, nextLimit).forEach((chunk) => {
+            pages.push({ type: 'story', story, part: pages.length, parts: 1, text: chunk })
+          })
+        }
+        pages.forEach((page) => {
+          page.parts = pages.length
+        })
+        return pages
+      }
+
+      function bookPages() {
+        if (state.emptyBook) return [{ type: 'cover' }, { type: 'empty' }]
+        if (!state.bookSection) return [{ type: 'cover' }, { type: 'choose' }]
+        const pages = []
+        const sectionStories = orderedStories().filter((story) => story.category === state.bookSection)
+        if (!sectionStories.length) {
+          pages.push({ type: 'section-empty', category: state.bookSection })
+          return pages
+        }
+        sectionStories.forEach((story) => pagesForStory(story).forEach((page) => pages.push(page)))
+        pages.push({ type: 'section-end', category: state.bookSection })
+        return pages
+      }
+
+      function firstPageOfStory(storyId) {
+        return bookPages().findIndex((page) => page.story && page.story.id === storyId && page.part === 0)
+      }
+
+      function stopAudio() {
+        state.playing = false
+        state.playingId = ''
+      }
+
+      function setScreen(name) {
+        stopAudio()
+        state.showEnglish = false
+        state.flip = null
+        state.flipTo = null
+        state.screen = name
+        if (name === 'record' && state.recordStep < 1) state.recordStep = 1
+        if (name === 'book' && state.bookPage < 0) state.bookPage = 0
+        render()
+      }
+
+      function player(label, storyId) {
+        const on = storyId ? state.playing && state.playingId === storyId : state.playing
+        if (storyId) {
+          return `
+            <div class="book-player">
+              <button type="button" class="big" data-action="play" data-story="${storyId}">${on ? 'Pause' : 'Play the original voice'}</button>
+              <p class="muted">${on ? 'Playing ' + label + '.' : label}</p>
+            </div>
+          `
+        }
+        return `
+          <div class="player">
+            <strong>${label}</strong>
+            <button type="button" class="big" data-action="play">${on ? 'Pause' : 'Play the original voice'}</button>
+            <div class="bar" aria-hidden="true"><span></span></div>
+            <p class="muted">${on ? 'Playing the original recording.' : 'Tap play to hear the original recording.'}</p>
+          </div>
+        `
+      }
+
+      function askBlock() {
+        return `
+          <section class="card stack">
+            <h2>Ask the family book</h2>
+            <p class="lead">Ask a question. The book finds the elder’s recording and plays it.</p>
+            <button type="button" class="big" data-action="speak">Speak a question</button>
+            <button type="button" class="big secondary" data-action="type">Type a question</button>
+            ${state.askMode === 'listening' ? '<p class="lead">Listening. Speak your question.</p>' : ''}
+            ${state.askMode === 'type' ? `
+              <label class="field">Your question
+                <input id="question-input" value="${state.typedQuestion}" placeholder="How do we make the Christmas kuswar?" />
+              </label>
+              <button type="button" class="big" data-action="send-question">Find the recording</button>
+            ` : ''}
+            <h3>Or tap an example</h3>
+            ${questions.map((question) => `<button type="button" class="choice" data-question="${question}">${question}</button>`).join('')}
+          </section>
+        `
+      }
+
+      function renderHome() {
+        const bookBlock = `
+          <div class="closed-book">
+            <div class="spine" aria-hidden="true"></div>
+            <div class="front">
+              <img src="../frontend/public/logo-512.png" alt="" />
+              <h2>आमचें दायज</h2>
+              <p class="lead">Each page is one recording: the original voice, and the words that were spoken.</p>
+              <p class="muted">${state.emptyBook ? 'No pages yet.' : 'Open the book, then choose Rituals, Culture, Recipes, or Stories.'}</p>
+              <button type="button" class="big secondary" data-action="open-book">Open the family book</button>
+            </div>
+            <div class="page-block" aria-hidden="true"></div>
+          </div>
+          <button type="button" class="big" data-jump="record">Record a new page</button>
+        `
+
+        if (state.size === 'desktop') {
+          return `<div class="desk-home"><section class="stack">${bookBlock}</section>${askBlock()}</div>`
+        }
+        return `<div class="stack">${bookBlock}${askBlock()}</div>`
+      }
+
+      function renderAnswer() {
+        const story = stories[2]
+        return `
+          <h2>This recording answers the question</h2>
+          <p class="lead">How do we make the Christmas kuswar?</p>
+          <p class="muted">${categoryName[story.category]} · Told by ${story.teller} · ${story.date}</p>
+          ${player(story.teller + '’s voice')}
+          <h3>What was said</h3>
+          <p class="transcript" lang="kok">${story.text}</p>
+          <button type="button" class="big secondary" data-action="toggle-english">${state.showEnglish ? 'Hide English' : 'Show English'}</button>
+          ${state.showEnglish ? `<p class="transcript">${story.english}</p>` : ''}
+          <button type="button" class="big" data-open-story="${story.id}">Open this page in the book</button>
+        `
+      }
+
+      function renderRecord() {
+        const steps = {
+          1: `
+            <p class="steps">Step 1 of 4 · Add a new page</p>
+            <h2>Who is speaking?</h2>
+            <p class="lead">Write the name, then choose the language and the kind of page.</p>
+            <label class="field">Teller's name<input value="Aai" /></label>
+            <label class="field">Language spoken
+              <select><option>कोंकणी (Konkani)</option><option>मराठी (Marathi)</option><option>हिंदी (Hindi)</option></select>
+            </label>
+            <label class="field">This page is a
+              <select><option>Story</option><option>Ritual</option><option>Culture</option><option>Recipe</option></select>
+            </label>
+            <label class="check"><input type="checkbox" checked /> The teller has agreed to be recorded</label>
+            <button type="button" class="big" data-action="record-next">Continue to record</button>
+          `,
+          2: `
+            <p class="steps">Step 2 of 4 · Add a new page</p>
+            <h2>Record their voice</h2>
+            <p class="lead">Recording 0:18. The words below are only a guide. The saved page uses the recording.</p>
+            <p class="transcript">आमी कोल्याची काणी सांगता…</p>
+            <div class="pair">
+              <button type="button" class="big" data-action="record-next">Stop</button>
+              <button type="button" class="big secondary" data-action="record-cancel">Cancel</button>
+            </div>
+          `,
+          3: `
+            <p class="steps">Step 3 of 4 · Add a new page</p>
+            <h2>Listen, then keep or record again</h2>
+            ${player('Preview')}
+            <div class="stack">
+              <button type="button" class="big" data-action="record-next">This recording is good</button>
+              <button type="button" class="big secondary" data-action="record-again">Record again</button>
+              <button type="button" class="big secondary" data-action="record-cancel">Discard</button>
+            </div>
+            <h3>Or add a recording from a file</h3>
+            <button type="button" class="choice">Choose an audio file</button>
+          `,
+          4: `
+            <p class="steps">Step 4 of 4 · Add a new page</p>
+            <h2>Save this page in the book</h2>
+            <p>Aai · Story · Konkani</p>
+            <p class="lead">The original voice is kept. The words on the page are written from that recording.</p>
+            <button type="button" class="big" data-action="save-story">Save this page</button>
+          `,
+          5: `
+            <p class="steps">Saving</p>
+            <h2>Putting this recording in the book</h2>
+            <p class="lead">Saving the recording and writing the words. A longer story can take a few minutes.</p>
+          `,
+        }
+        return steps[state.recordStep]
+      }
+
+      function renderBookPage(page, pageNumber, pageCount) {
+        if (!page) {
+          return `
+            <div class="book-page">
+              <div class="page-body">
+                <h2>End of the book</h2>
+                <p class="lead">Turn back to read another page.</p>
+              </div>
+              <div class="page-foot">Page ${pageNumber} of ${pageCount}</div>
+            </div>
+          `
+        }
+        if (page.type === 'cover') {
+          return `
+            <div class="book-page">
+              <div class="page-body cover">
+                <img src="../frontend/public/logo-512.png" alt="" />
+                <h2>आमचें दायज</h2>
+                <p>Keep what is fading, for the next generation</p>
+                <p class="lead">Turn the page, then choose what you want to read.</p>
+                <p class="muted">Rituals, Culture, Recipes, Stories</p>
+              </div>
+              <div class="page-foot">Page ${pageNumber} of ${pageCount}</div>
+            </div>
+          `
+        }
+        if (page.type === 'choose') {
+          return `
+            <div class="book-page">
+              <div class="page-body">
+                <h2>What do you want to read?</h2>
+                <p class="lead">Choose one part of the family book.</p>
+                <div class="category-list">
+                  ${categoryOrder.map((category) => `
+                    <button type="button" class="choice" data-action="choose-category" data-category="${category}">${categoryName[category]}</button>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="page-foot">Page ${pageNumber} of ${pageCount}</div>
+            </div>
+          `
+        }
+        if (page.type === 'section-empty') {
+          return `
+            <div class="book-page">
+              <div class="page-body">
+                <h2>${categoryName[page.category]}</h2>
+                <p class="lead">Nothing has been recorded here yet.</p>
+                <button type="button" class="big" data-jump="record">Record a new page</button>
+                <button type="button" class="big secondary" data-action="choose-again">Choose another part</button>
+              </div>
+              <div class="page-foot">${categoryName[page.category]}</div>
+            </div>
+          `
+        }
+        if (page.type === 'section-end') {
+          return `
+            <div class="book-page">
+              <div class="page-body">
+                <h2>End of ${categoryName[page.category]}</h2>
+                <p class="lead">Turn back to read again, or choose another part of the book.</p>
+                <button type="button" class="big" data-action="choose-again">Choose another part</button>
+              </div>
+              <div class="page-foot">Page ${pageNumber} of ${pageCount}</div>
+            </div>
+          `
+        }
+        if (page.type === 'empty') {
+          return `
+            <div class="book-page">
+              <div class="page-body">
+                <h2>No pages yet</h2>
+                <p class="lead">Record a story, ritual, recipe, or family custom. It will become the first page.</p>
+                <button type="button" class="big" data-jump="record">Record the first page</button>
+              </div>
+              <div class="page-foot">Page ${pageNumber} of ${pageCount}</div>
+            </div>
+          `
+        }
+        const story = page.story
+        const voice = story.teller === 'Unknown' ? 'Original voice' : story.teller + '’s voice'
+        const lastPart = page.part === page.parts - 1
+        if (page.part > 0) {
+          return `
+            <div class="book-page">
+              <div class="page-body">
+                <p class="continued">${categoryName[story.category]} · continued</p>
+                ${player(voice, story.id)}
+                <p class="transcript" lang="kok">${page.text}</p>
+                ${lastPart ? '' : '<p class="muted">Turn the page to keep reading.</p>'}
+                ${lastPart ? `
+                  <button type="button" class="big secondary" data-action="toggle-english">${state.showEnglish ? 'Hide English' : 'Show English'}</button>
+                  <button type="button" class="quiet" data-jump="states">Change this page</button>
+                ` : ''}
+              </div>
+              <div class="page-foot">Page ${pageNumber} of ${pageCount}</div>
+            </div>
+          `
+        }
+        return `
+          <div class="book-page">
+            <div class="page-body">
+              <p class="kicker">${categoryName[story.category]}</p>
+              <h2>Told by ${story.teller}</h2>
+              <p class="muted">${story.date}</p>
+              ${player(voice, story.id)}
+              <p class="transcript" lang="kok">${page.text}</p>
+              ${lastPart ? `
+                <button type="button" class="big secondary" data-action="toggle-english">${state.showEnglish ? 'Hide English' : 'Show English'}</button>
+                <button type="button" class="quiet" data-jump="states">Change this page</button>
+              ` : '<p class="muted">Turn the page to keep reading.</p>'}
+            </div>
+            <div class="page-foot">Page ${pageNumber} of ${pageCount}</div>
+          </div>
+        `
+      }
+
+      function pageStep() {
+        return state.size === 'desktop' ? 2 : 1
+      }
+
+      function maxBookPage(count) {
+        if (state.size !== 'desktop') return count - 1
+        return count % 2 === 0 ? Math.max(0, count - 2) : count - 1
+      }
+
+      function renderSpread(pages, start, count) {
+        const left = pages[start]
+        const right = state.size === 'desktop' ? pages[start + 1] : null
+        return `
+          ${renderBookPage(left, start + 1, count)}
+          ${state.size === 'desktop' ? renderBookPage(right, Math.min(start + 2, count), count) : ''}
+        `
+      }
+
+      function renderBook() {
+        const pages = bookPages()
+        const count = pages.length
+        if (state.bookPage > count - 1) state.bookPage = count - 1
+        let shown = state.bookPage
+        if (state.flip && state.size === 'phone') shown = state.flipTo
+        const atStart = !!state.flip || (!state.bookSection && state.bookPage === 0)
+        const atEnd = state.bookPage >= maxBookPage(count) || !!state.flip
+        const leafPage = state.flip === 'next'
+          ? pages[state.size === 'desktop' ? state.bookPage + 1 : state.bookPage]
+          : pages[state.bookPage]
+        const leafNumber = state.flip === 'next' && state.size === 'desktop'
+          ? state.bookPage + 2
+          : state.bookPage + 1
+        let spreadHtml = renderSpread(pages, shown, count)
+        if (state.flip && state.size === 'desktop' && state.flip === 'next') {
+          spreadHtml = `
+            ${renderBookPage(pages[state.bookPage], state.bookPage + 1, count)}
+            ${renderBookPage(pages[state.flipTo + 1], Math.min(state.flipTo + 2, count), count)}
+          `
+        } else if (state.flip && state.size === 'desktop' && state.flip === 'prev') {
+          spreadHtml = `
+            ${renderBookPage(pages[state.flipTo], state.flipTo + 1, count)}
+            ${renderBookPage(pages[state.bookPage + 1], Math.min(state.bookPage + 2, count), count)}
+          `
+        }
+        return `
+          <div class="book-shell">
+            <p class="book-help">${state.bookSection
+              ? 'Reading ' + categoryName[state.bookSection] + '. Turn the page to keep reading.'
+              : 'Open the book, then choose Rituals, Culture, Recipes, or Stories.'}</p>
+            <div class="real-book" id="book-spread">
+              <div class="page-stack" aria-hidden="true"></div>
+              <div class="book-spread">
+                ${spreadHtml}
+              </div>
+              ${state.flip ? `<div class="flip-leaf ${state.flip}">${renderBookPage(leafPage, leafNumber, count)}</div>` : ''}
+              <button type="button" class="page-corner prev" data-action="prev-page" ${atStart ? 'disabled' : ''} aria-label="Turn back"><span>Back</span></button>
+              <button type="button" class="page-corner next" data-action="next-page" ${atEnd ? 'disabled' : ''} aria-label="Turn the page"><span>Turn</span></button>
+            </div>
+            <div class="pair">
+              <button type="button" class="page-btn" data-action="prev-page" ${atStart ? 'disabled' : ''}>Turn back</button>
+              <button type="button" class="page-btn" data-action="next-page" ${atEnd ? 'disabled' : ''}>Turn the page</button>
+            </div>
+          </div>
+        `
+      }
+
+      function renderQuestions() {
+        return `
+          <h2>Questions waiting for an answer</h2>
+          <p class="lead">When the elder answers, that recording becomes a page in the family book.</p>
+          <div class="stack">
+            ${questions.map((question) => `
+              <article class="card">
+                <p>${question}</p>
+                <button type="button" class="big" data-action="record-answer">Record the answer</button>
+              </article>
+            `).join('')}
+          </div>
+          <h3>Not told yet</h3>
+          <article class="card">
+            <p>How did Aaji make the Easter sweets?</p>
+            <p class="muted">This has not been told yet. It can be recorded when the elder is ready.</p>
+          </article>
+        `
+      }
+
+      function renderStates() {
+        return `
+          <h2>States</h2>
+          <p class="lead">These are the messages a person sees while using the book.</p>
+          <div class="state-grid">
+            <article class="card">
+              <h3>Empty book</h3>
+              <p>No pages yet. Record the first page.</p>
+              <button type="button" class="big" data-action="show-empty-book">Open the empty book</button>
+            </article>
+            <article class="card"><h3>Listening</h3><p>Listening. Speak your question.</p></article>
+            <article class="card"><h3>Recording</h3><p>Recording 0:18. Stop, or Cancel.</p></article>
+            <article class="card"><h3>Saving</h3><p>Putting this recording in the book. A longer story can take a few minutes.</p></article>
+            <article class="card"><h3>Not told yet</h3><p>This has not been told yet. Record an answer when the elder is ready.</p></article>
+            <article class="card"><h3>Error</h3><p>Cannot reach the server. The recording is still on this phone.</p></article>
+            <article class="card">
+              <h3>Edit the words</h3>
+              <label class="field">Words on this page<textarea rows="4">For kuswar, roast the rava slowly.</textarea></label>
+              <button type="button" class="big">Save the words</button>
+            </article>
+            <article class="card">
+              <h3>Remove this page</h3>
+              <p>Remove this page? The original recording will be removed from the book.</p>
+              <div class="pair">
+                <button type="button" class="big">Remove</button>
+                <button type="button" class="big secondary">Keep this page</button>
+              </div>
+            </article>
+          </div>
+        `
+      }
+
+      function render() {
+        device.className = 'device ' + state.size
+        document.querySelectorAll('[data-size]').forEach((button) => {
+          button.classList.toggle('active', button.dataset.size === state.size)
+        })
+        document.querySelectorAll('[data-jump]').forEach((button) => {
+          button.classList.toggle('active', button.dataset.jump === state.screen)
+        })
+
+        const views = {
+          home: renderHome,
+          answer: renderAnswer,
+          record: renderRecord,
+          book: renderBook,
+          questions: renderQuestions,
+          states: renderStates,
+        }
+        screen.innerHTML = views[state.screen]()
+        bindScreen()
+      }
+
+      function bindScreen() {
+        screen.querySelectorAll('[data-jump]').forEach((button) => {
+          button.addEventListener('click', () => setScreen(button.dataset.jump))
+        })
+        screen.querySelectorAll('[data-open-story]').forEach((button) => {
+          button.addEventListener('click', () => {
+            state.emptyBook = false
+            const story = stories.find((item) => item.id === button.dataset.openStory)
+            state.bookSection = story ? story.category : ''
+            const index = firstPageOfStory(button.dataset.openStory)
+            state.bookPage = index < 0 ? 0 : index
+            setScreen('book')
+          })
+        })
+        screen.querySelectorAll('[data-question]').forEach((button) => {
+          button.addEventListener('click', () => setScreen('answer'))
+        })
+
+        const questionInput = document.getElementById('question-input')
+        if (questionInput) {
+          questionInput.addEventListener('input', () => {
+            state.typedQuestion = questionInput.value
+          })
+        }
+
+        screen.querySelectorAll('[data-action]').forEach((button) => {
+          button.addEventListener('click', () => handleAction(button.dataset.action, button.dataset.story || button.dataset.category))
+        })
+
+        const spread = document.getElementById('book-spread')
+        if (spread) {
+          let startX = 0
+          spread.addEventListener('pointerdown', (event) => {
+            startX = event.clientX
+          })
+          spread.addEventListener('pointerup', (event) => {
+            if (event.target.closest('button, input, select, textarea, a')) return
+            const delta = event.clientX - startX
+            if (delta < -40) handleAction('next-page')
+            if (delta > 40) handleAction('prev-page')
+          })
+        }
+
+        const leaf = document.querySelector('.flip-leaf')
+        if (leaf) {
+          const token = state.flipToken
+          const finish = () => finishTurn(token)
+          leaf.addEventListener('animationend', finish)
+          window.setTimeout(finish, 650)
+        }
+      }
+
+      function finishTurn(token) {
+        if (!state.flip || token !== state.flipToken) return
+        state.bookPage = state.flipTo
+        state.flip = null
+        state.flipTo = null
+        render()
+      }
+
+      function startTurn(direction) {
+        if (state.flip) return
+        const pages = bookPages()
+        const step = pageStep()
+        const nextPage = direction === 'next'
+          ? Math.min(maxBookPage(pages.length), state.bookPage + step)
+          : Math.max(0, state.bookPage - step)
+        if (direction === 'prev' && state.bookSection && state.bookPage === 0) {
+          state.bookSection = ''
+          state.showEnglish = false
+          stopAudio()
+          state.bookPage = state.size === 'desktop' ? 0 : 1
+          render()
+          return
+        }
+        if (nextPage === state.bookPage) return
+        const currentId = pages[state.bookPage] && pages[state.bookPage].story && pages[state.bookPage].story.id
+        const nextIds = [pages[nextPage] && pages[nextPage].story && pages[nextPage].story.id]
+        if (state.size === 'desktop') nextIds.push(pages[nextPage + 1] && pages[nextPage + 1].story && pages[nextPage + 1].story.id)
+        if (!nextIds.includes(currentId)) {
+          state.showEnglish = false
+          stopAudio()
+        }
+        const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        if (reduce) {
+          state.bookPage = nextPage
+          render()
+          return
+        }
+        state.flip = direction
+        state.flipTo = nextPage
+        state.flipToken = (state.flipToken || 0) + 1
+        render()
+      }
+
+      function handleAction(action, storyId) {
+        if (action === 'speak') {
+          state.askMode = 'listening'
+          render()
+        } else if (action === 'type') {
+          state.askMode = 'type'
+          render()
+        } else if (action === 'send-question') {
+          setScreen('answer')
+        } else if (action === 'play') {
+          if (storyId && state.playingId && state.playingId !== storyId) state.playing = false
+          if (storyId) state.playingId = storyId
+          state.playing = !state.playing
+          if (!state.playing) state.playingId = ''
+          render()
+        } else if (action === 'toggle-english') {
+          const page = bookPages()[state.bookPage]
+          const storyIdNow = page && page.story ? page.story.id : ''
+          state.showEnglish = !state.showEnglish
+          const index = firstPageOfStory(storyIdNow)
+          if (index >= 0) state.bookPage = state.size === 'desktop' ? index - (index % 2) : index
+          render()
+        } else if (action === 'open-book') {
+          state.emptyBook = false
+          state.bookSection = ''
+          state.bookPage = 0
+          setScreen('book')
+        } else if (action === 'choose-category') {
+          state.bookSection = storyId
+          state.bookPage = 0
+          state.showEnglish = false
+          stopAudio()
+          render()
+        } else if (action === 'choose-again') {
+          state.bookSection = ''
+          state.bookPage = state.size === 'desktop' ? 0 : 1
+          state.showEnglish = false
+          stopAudio()
+          render()
+        } else if (action === 'show-empty-book') {
+          state.emptyBook = true
+          state.bookSection = ''
+          state.bookPage = 0
+          setScreen('book')
+        } else if (action === 'record-next') {
+          state.recordStep = Math.min(4, state.recordStep + 1)
+          render()
+        } else if (action === 'record-again') {
+          state.recordStep = 2
+          render()
+        } else if (action === 'record-cancel') {
+          state.recordStep = 1
+          setScreen('home')
+        } else if (action === 'save-story') {
+          state.recordStep = 5
+          render()
+          setTimeout(() => {
+            state.emptyBook = false
+            state.recordStep = 1
+            state.bookSection = 'Story'
+            const pages = bookPages()
+            const lastStory = [...pages].reverse().find((page) => page.story)
+            const index = lastStory ? firstPageOfStory(lastStory.story.id) : 0
+            state.bookPage = state.size === 'desktop' ? index - (index % 2) : index
+            setScreen('book')
+          }, 900)
+        } else if (action === 'record-answer') {
+          state.recordStep = 1
+          setScreen('record')
+        } else if (action === 'next-page') {
+          startTurn('next')
+        } else if (action === 'prev-page') {
+          startTurn('prev')
+        }
+      }
+
+      document.querySelectorAll('[data-size]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const page = bookPages()[state.bookPage]
+          const storyId = page && page.story ? page.story.id : ''
+          state.size = button.dataset.size
+          state.flip = null
+          state.flipTo = null
+          if (storyId) {
+            const index = firstPageOfStory(storyId)
+            state.bookPage = index < 0 ? 0 : index
+          }
+          if (state.size === 'desktop') state.bookPage -= state.bookPage % 2
+          render()
+        })
+      })
+
+      document.querySelectorAll('.review-bar [data-jump], .top [data-jump], .bottom-nav [data-jump]').forEach((button) => {
+        button.addEventListener('click', () => {
+          if (button.dataset.jump === 'book') {
+            state.bookPage = 0
+            state.emptyBook = false
+            state.bookSection = ''
+          }
+          setScreen(button.dataset.jump)
+        })
+      })
+
+      document.addEventListener('keydown', (event) => {
+        if (state.screen !== 'book') return
+        if (event.key === 'ArrowRight') handleAction('next-page')
+        if (event.key === 'ArrowLeft') handleAction('prev-page')
+      })
+
+      render()
+    </script>
+  </body>
+</html>

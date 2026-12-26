@@ -38,7 +38,7 @@ def test_unsupported_language_never_calls_sarvam(fake_sarvam):
         (403, 502, "API key was rejected"),
         (402, 502, "credits have run out"),
         (429, 503, "too many requests"),
-        (400, 400, "could not process this audio"),
+        (400, 400, "could not transcribe this audio"),
         (500, 502, "unavailable"),
     ],
 )

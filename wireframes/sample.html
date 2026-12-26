@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>आमचें दायज colour sample</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;700&family=Noto+Sans+Devanagari:wght@400;700&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        --green: #264E33;
+        --green-deep: #1B3824;
+        --terracotta: #CA5F35;
+        --marigold: #D99A29;
+        --cream: #FBF6EE;
+        --paper: #F7CFAB;
+        --peach: #E19571;
+        --ink: #1C2A22;
+        --muted: #5C5348;
+        --line: #D7C4B0;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        background: #E7D8C8;
+        color: var(--ink);
+        font-family: "Noto Sans", "Noto Sans Devanagari", "Nirmala UI", sans-serif;
+        font-size: 18px;
+        line-height: 1.5;
+      }
+
+      button { font: inherit; cursor: pointer; }
+
+      button:focus-visible {
+        outline: 3px solid var(--marigold);
+        outline-offset: 2px;
+      }
+
+      .review-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        padding: 12px 16px;
+        background: var(--green-deep);
+        color: var(--cream);
+      }
+
+      .review-bar p {
+        margin: 0;
+        width: 100%;
+      }
+
+      .review-bar button {
+        min-height: 48px;
+        padding: 8px 14px;
+        border: 2px solid var(--cream);
+        background: transparent;
+        color: var(--cream);
+      }
+
+      .review-bar button.active {
+        background: var(--cream);
+        color: var(--green-deep);
+      }
+
+      .stage {
+        display: flex;
+        justify-content: center;
+        padding: 20px 12px 40px;
+      }
+
+      .device {
+        background: var(--cream);
+        border: 2px solid var(--green);
+        overflow: hidden;
+      }
+
+      .device.phone { width: 375px; height: 812px; }
+      .device.desktop { width: 1280px; height: 860px; }
+
+      .app {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .top {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 12px;
+        background: var(--green);
+        color: var(--cream);
+      }
+
+      .top img { width: 48px; height: 48px; flex: 0 0 auto; }
+      .brand { min-width: 0; flex: 1; }
+      .top h1 { margin: 0; font-size: 1.2rem; font-weight: 700; }
+      .top p { margin: 0; font-size: 0.95rem; }
+
+      .lang-tools {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: 0 0 auto;
+      }
+
+      .lang-tools button,
+      .lang-tools select {
+        min-height: 48px;
+        min-width: 48px;
+        border: 2px solid var(--cream);
+        background: var(--green-deep);
+        color: var(--cream);
+        padding: 6px 8px;
+      }
+
+      .lang-tools select { max-width: 118px; }
+
+      .screen {
+        flex: 1;
+        padding: 16px;
+        overflow: auto;
+      }
+
+      .phone .screen { padding-bottom: 88px; }
+
+      .book-help { margin: 0 0 10px; color: var(--muted); }
+
+      .real-book {
+        position: relative;
+        padding: 10px 16px 12px 18px;
+        background: var(--green);
+        border: 2px solid var(--green-deep);
+        box-shadow: 10px 12px 0 #C9A48A;
+      }
+
+      .real-book::before {
+        content: "";
+        position: absolute;
+        top: 8px;
+        bottom: 8px;
+        left: 8px;
+        width: 8px;
+        background: var(--green-deep);
+      }
+
+      .page-stack {
+        position: absolute;
+        top: 14px;
+        right: 6px;
+        bottom: 14px;
+        width: 10px;
+        background: repeating-linear-gradient(to right, #FBF6EE 0 2px, #E7C7A4 2px 3px);
+      }
+
+      .book-spread {
+        display: grid;
+        height: 470px;
+        background: var(--cream);
+        overflow: hidden;
+      }
+
+      .desktop .book-spread { grid-template-columns: 1fr 1fr; }
+
+      .book-page {
+        height: 470px;
+        display: flex;
+        flex-direction: column;
+        background: var(--cream);
+      }
+
+      .page-body {
+        padding: 12px 16px 8px;
+        overflow: hidden;
+        flex: 1;
+      }
+
+      .kicker {
+        margin: 0 0 4px;
+        color: var(--terracotta);
+        font-weight: 700;
+      }
+
+      h2 { margin: 0 0 4px; font-size: 1.35rem; }
+
+      .muted { margin: 0; color: var(--muted); }
+
+      .book-player { display: grid; gap: 6px; margin: 8px 0; }
+
+      .big {
+        width: 100%;
+        min-height: 48px;
+        border: 0;
+        background: var(--terracotta);
+        color: #fff;
+        font-weight: 700;
+        font-size: 1.1rem;
+        padding: 12px;
+      }
+
+      .big.secondary {
+        background: transparent;
+        color: var(--green);
+        border: 2px solid var(--green);
+      }
+
+      .transcript {
+        margin: 0;
+        font-size: 1.15rem;
+        white-space: pre-wrap;
+      }
+
+      .page-foot {
+        border-top: 1px solid var(--line);
+        padding: 8px 12px;
+        text-align: center;
+        color: var(--muted);
+      }
+
+      .page-corner {
+        position: absolute;
+        right: 16px;
+        bottom: 12px;
+        width: 72px;
+        height: 72px;
+        border: 0;
+        background: transparent;
+      }
+
+      .page-corner span {
+        position: absolute;
+        right: 0;
+        bottom: 0;
+        width: 56px;
+        height: 56px;
+        display: grid;
+        place-items: end;
+        padding: 0 8px 8px 0;
+        background: linear-gradient(135deg, transparent 48%, var(--paper) 49%, var(--cream) 50%);
+        color: var(--green);
+        font-weight: 700;
+      }
+
+      .pair {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin-top: 10px;
+      }
+
+      .page-btn {
+        min-height: 48px;
+        border: 2px solid var(--green);
+        background: var(--cream);
+        color: var(--green);
+        font-weight: 700;
+      }
+
+      .bottom-nav {
+        display: none;
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        grid-template-columns: repeat(4, 1fr);
+        background: var(--green);
+      }
+
+      .device { position: relative; }
+      .phone .bottom-nav { display: grid; }
+
+      .bottom-nav button {
+        min-height: 56px;
+        border: 0;
+        background: var(--green);
+        color: var(--cream);
+      }
+
+      .bottom-nav button.active {
+        background: var(--marigold);
+        color: var(--green-deep);
+        font-weight: 700;
+      }
+
+      .system {
+        max-width: 1280px;
+        margin: 0 auto 40px;
+        padding: 0 16px 24px;
+        display: grid;
+        gap: 16px;
+      }
+
+      .desktop-system { grid-template-columns: 1.2fr 0.8fr; }
+
+      .card {
+        background: var(--cream);
+        border: 1px solid var(--line);
+        padding: 16px;
+      }
+
+      .swatches {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 10px;
+      }
+
+      .swatch {
+        min-height: 72px;
+        padding: 10px;
+        color: #fff;
+        font-weight: 700;
+      }
+
+      .swatch.cream, .swatch.paper { color: var(--ink); }
+
+      h3 { margin: 0 0 8px; font-size: 1.15rem; }
+    </style>
+  </head>
+  <body>
+    <div class="review-bar">
+      <strong>Colour sample</strong>
+      <button type="button" data-size="phone" class="active">Phone 375px</button>
+      <button type="button" data-size="desktop">Desktop 1280px</button>
+      <p>One sample screen only. Colours come from the logo: deep green, terracotta, marigold, and cream. React work waits until this is approved.</p>
+    </div>
+
+    <div class="stage">
+      <div class="device phone" id="device">
+        <div class="app">
+          <header class="top">
+            <img src="../frontend/public/logo-512.png" alt="आमचें दायज logo" />
+            <div class="brand">
+              <h1 id="app-name">आमचें दायज</h1>
+              <p>Keep what is fading, for the next generation</p>
+            </div>
+            <div class="lang-tools">
+              <button type="button" id="swap-name" aria-label="Show the name in the other language">⇄</button>
+              <select id="name-language" aria-label="Language for the app name">
+                <option value="kok">कोंकणी</option>
+                <option value="mr">मराठी</option>
+                <option value="hi">हिंदी</option>
+                <option value="en">English</option>
+              </select>
+            </div>
+          </header>
+          <main class="screen" id="screen"></main>
+          <nav class="bottom-nav" aria-label="Main">
+            <button type="button">Home</button>
+            <button type="button" class="active">Book</button>
+            <button type="button">Record</button>
+            <button type="button">Questions</button>
+          </nav>
+        </div>
+      </div>
+    </div>
+
+    <section class="system" id="system">
+      <article class="card">
+        <h3>Colours from the logo</h3>
+        <div class="swatches">
+          <div class="swatch" style="background:#264E33">Deep green #264E33</div>
+          <div class="swatch" style="background:#CA5F35">Terracotta #CA5F35</div>
+          <div class="swatch" style="background:#D99A29;color:#1C2A22">Marigold #D99A29</div>
+          <div class="swatch cream" style="background:#FBF6EE">Cream #FBF6EE</div>
+          <div class="swatch paper" style="background:#F7CFAB">Page edge #F7CFAB</div>
+          <div class="swatch" style="background:#1C2A22">Ink #1C2A22</div>
+        </div>
+      </article>
+      <article class="card">
+        <h3>Type and spacing</h3>
+        <p style="margin:0 0 8px;font-size:1.35rem;font-weight:700">आमचें दायज · 22px name</p>
+        <p style="margin:0 0 8px">Body text stays 18px, so it is easy to read.</p>
+        <p class="transcript" lang="kok">आमी तेणी कोल्याच्यो काणयो सांगतालीं.</p>
+        <p style="margin:12px 0 0">Buttons and taps are at least 48px tall. Page padding is 16px.</p>
+      </article>
+    </section>
+
+    <script>
+      const names = {
+        kok: 'आमचें दायज',
+        mr: 'आमचा वारसा',
+        hi: 'हमारी विरासत',
+        en: 'Our Heritage',
+      }
+
+      const state = { size: 'phone', language: 'kok', translated: false }
+      const device = document.getElementById('device')
+      const screen = document.getElementById('screen')
+      const system = document.getElementById('system')
+
+      function storyPage() {
+        return `
+          <div class="book-page">
+            <div class="page-body">
+              <p class="kicker">Rituals</p>
+              <h2>Told by Aai</h2>
+              <p class="muted">12 Dec 2026</p>
+              <div class="book-player">
+                <button type="button" class="big">Play the original voice</button>
+                <p class="muted">Aai’s voice</p>
+              </div>
+              <p class="transcript">On Christmas morning we light the lamp first, then the children ask for a blessing.</p>
+              <button type="button" class="big secondary">Show English</button>
+            </div>
+            <div class="page-foot">Page 1 of 2</div>
+          </div>
+        `
+      }
+
+      function endPage() {
+        return `
+          <div class="book-page">
+            <div class="page-body">
+              <p class="kicker">Rituals</p>
+              <h2>End of Rituals</h2>
+              <p class="muted">Turn back to read again, or choose another part of the book.</p>
+              <button type="button" class="big">Choose another part</button>
+            </div>
+            <div class="page-foot">Page 2 of 2</div>
+          </div>
+        `
+      }
+
+      function renderName() {
+        const name = document.getElementById('app-name')
+        const showingOther = state.translated && state.language !== 'kok'
+        name.textContent = showingOther ? names[state.language] : names.kok
+        name.lang = showingOther ? state.language : 'kok'
+      }
+
+      function render() {
+        device.className = 'device ' + state.size
+        system.className = 'system' + (state.size === 'desktop' ? ' desktop-system' : '')
+        document.querySelectorAll('[data-size]').forEach((button) => {
+          button.classList.toggle('active', button.dataset.size === state.size)
+        })
+        screen.innerHTML = `
+          <p class="book-help">Reading Rituals. Turn the page to keep reading.</p>
+          <div class="real-book">
+            <div class="page-stack" aria-hidden="true"></div>
+            <div class="book-spread">
+              ${storyPage()}
+              ${state.size === 'desktop' ? endPage() : ''}
+            </div>
+            <button type="button" class="page-corner" aria-label="Turn the page"><span>Turn</span></button>
+          </div>
+          <div class="pair">
+            <button type="button" class="page-btn">Turn back</button>
+            <button type="button" class="page-btn">Turn the page</button>
+          </div>
+        `
+      }
+
+      document.querySelectorAll('[data-size]').forEach((button) => {
+        button.addEventListener('click', () => {
+          state.size = button.dataset.size
+          render()
+        })
+      })
+
+      document.getElementById('name-language').addEventListener('change', (event) => {
+        state.language = event.target.value
+        state.translated = state.language !== 'kok'
+        renderName()
+      })
+
+      document.getElementById('swap-name').addEventListener('click', () => {
+        state.translated = !state.translated
+        renderName()
+      })
+
+      render()
+      renderName()
+    </script>
+  </body>
+</html>

@@ -27,6 +27,7 @@ class Recording(Base):
     consent_given: Mapped[bool] = mapped_column(Boolean)
     audio_filename: Mapped[str] = mapped_column(String(255))
     audio_mime: Mapped[str] = mapped_column(String(100))
+    source: Mapped[str] = mapped_column(String(20), default="recording")
     duration_seconds: Mapped[float | None] = mapped_column(Float)
     transcript: Mapped[str | None] = mapped_column(Text)
     english_translation: Mapped[str | None] = mapped_column(Text)

@@ -1,5 +1,6 @@
 """Shared test setup: temporary storage, a fake Sarvam client, and a reset rate limiter for each test."""
 
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -15,8 +16,9 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(_TMP / 'test.db').as_posix()}"
 os.environ["RECORDINGS_DIR"] = str(_TMP / "recordings")
 
 from app import sarvam_client  # noqa: E402
-from app.db import Base, engine  # noqa: E402
+from app.db import Base, SessionLocal, engine  # noqa: E402
 from app.main import limiter, settings  # noqa: E402
+from app.models import Recording, UnansweredQuestion  # noqa: E402
 
 
 class FakeSpeechToText:
@@ -34,9 +36,66 @@ class FakeSpeechToText:
         return self.response
 
 
+class FakeTranslate:
+    def __init__(self):
+        self.calls = []
+        self.error = None
+        self.translated_text = "Hello"
+
+    def translate(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error is not None:
+            raise self.error
+        return SimpleNamespace(translated_text=self.translated_text, request_id="tr-1")
+
+
+class FakeBatchJob:
+    def __init__(self, owner):
+        self.owner = owner
+        self.job_id = "job-1"
+        self.file_paths = []
+
+    def upload_files(self, file_paths):
+        self.file_paths = list(file_paths)
+        self.owner.uploads.append(self.file_paths)
+
+    def start(self):
+        self.owner.started = True
+
+    def wait_until_complete(self):
+        self.owner.waited = True
+
+    def get_file_results(self):
+        if self.owner.fail:
+            return {"successful": [], "failed": [{"file_name": "clip.wav", "error_message": "bad audio"}]}
+        return {"successful": [{"file_name": Path(self.file_paths[0]).name}], "failed": []}
+
+    def download_outputs(self, output_dir):
+        Path(output_dir, "result.json").write_text(
+            json.dumps({"transcript": self.owner.transcript}),
+            encoding="utf-8",
+        )
+
+
+class FakeSpeechToTextJob:
+    def __init__(self):
+        self.calls = []
+        self.uploads = []
+        self.started = False
+        self.waited = False
+        self.fail = False
+        self.transcript = "लांब कोंकणी गोष्ट"
+
+    def create_job(self, **kwargs):
+        self.calls.append(kwargs)
+        return FakeBatchJob(self)
+
+
 class FakeSarvamClient:
     def __init__(self):
         self.speech_to_text = FakeSpeechToText()
+        self.text = FakeTranslate()
+        self.speech_to_text_job = FakeSpeechToTextJob()
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -51,14 +110,33 @@ def reset_rate_limiter():
     yield
 
 
+@pytest.fixture(autouse=True)
+def clean_saved_recordings():
+    yield
+    with SessionLocal() as db:
+        db.query(UnansweredQuestion).delete()
+        db.query(Recording).delete()
+        db.commit()
+    if settings.recordings_dir.exists():
+        for path in settings.recordings_dir.iterdir():
+            if path.is_file():
+                path.unlink()
+
+
 @pytest.fixture
-def fake_sarvam(monkeypatch):
+def fake_client(monkeypatch):
     """Replaces the real Sarvam client so no test calls the network or spends credits."""
     client = FakeSarvamClient()
     monkeypatch.setattr(sarvam_client, "get_client", lambda: client)
-    return client.speech_to_text
+    return client
+
+
+@pytest.fixture
+def fake_sarvam(fake_client):
+    return fake_client.speech_to_text
 
 
 @pytest.fixture
 def recordings_dir() -> Path:
     return settings.recordings_dir
+

@@ -25,8 +25,9 @@ def test_defaults_match_the_plan(monkeypatch):
     monkeypatch.delenv("RECORDINGS_DIR")
     settings = Settings(_env_file=None)
 
-    assert settings.max_upload_mb == 10
+    assert settings.max_upload_mb == 25
     assert settings.max_rest_audio_seconds == 30.0
+    assert settings.max_audio_seconds == 7200
     assert settings.transcribe_rate_limit == "10/minute"
     assert Path(settings.database_url.removeprefix("sqlite:///")).name == "aamchem_dayaj.db"
     assert settings.recordings_dir.name == "recordings"
