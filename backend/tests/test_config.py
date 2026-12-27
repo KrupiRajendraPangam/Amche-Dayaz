@@ -29,7 +29,8 @@ def test_defaults_match_the_plan(monkeypatch):
     assert settings.max_rest_audio_seconds == 30.0
     assert settings.max_audio_seconds == 7200
     assert settings.transcribe_rate_limit == "10/minute"
-    assert Path(settings.database_url.removeprefix("sqlite:///")).name == "aamchem_dayaj.db"
+    assert settings.database_url.startswith("postgresql+psycopg://")
+    assert settings.database_url.endswith("/aamchem")
     assert settings.recordings_dir.name == "recordings"
 
 

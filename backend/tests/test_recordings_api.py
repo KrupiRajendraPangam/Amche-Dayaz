@@ -59,7 +59,10 @@ def test_short_recording_is_saved_transcribed_and_translated(fake_client, record
     assert body["english_translation"] == "Hello"
     assert body["transcript_status"] == "ready"
     assert body["audio_url"] == f"/api/recordings/{body['id']}/audio"
-    assert (recordings_dir / f"{body['id']}.wav").is_file()
+    assert not (recordings_dir / f"{body['id']}.wav").exists()
+    audio = client.get(body["audio_url"])
+    assert audio.status_code == 200
+    assert audio.content[:4] == b"RIFF"
     assert fake_client.dictate.calls[0]["language_code"] == "kok-IN"
     assert fake_client.dictate.calls[0]["model"] == "dictate-v1-2026-11-05"
     assert fake_client.dictate.calls[0]["style"]["preset"] == "clean"
@@ -127,13 +130,15 @@ def test_reprocess_replaces_a_ready_transcript(fake_client):
     assert body["transcript_status"] == "ready"
 
 
-def test_failed_transcription_keeps_the_audio_and_can_be_retried(fake_client, recordings_dir):
+def test_failed_transcription_keeps_the_audio_and_can_be_retried(fake_client):
     fake_client.dictate.error = ApiError(status_code=500, body="down")
     created = save_story()
     assert created.status_code == 201
     body = created.json()
     assert body["transcript_status"] == "failed"
-    assert (recordings_dir / f"{body['id']}.wav").is_file()
+    audio = client.get(body["audio_url"])
+    assert audio.status_code == 200
+    assert audio.content[:4] == b"RIFF"
 
     fake_client.dictate.error = None
     retried = client.post(f"/api/recordings/{body['id']}/retry-transcription")
@@ -190,6 +195,25 @@ def test_unknown_recording_returns_404():
     assert client.get("/api/recordings/missing/audio").status_code == 404
 
 
+def test_startup_copies_leftover_disk_audio_into_the_database(fake_client, recordings_dir):
+    from app.recordings import backfill_audio_from_disk
+
+    saved = save_story().json()
+    with SessionLocal() as db:
+        row = db.get(Recording, saved["id"])
+        data = bytes(row.audio_data)
+        row.audio_data = None
+        db.commit()
+    (recordings_dir / f"{saved['id']}.wav").write_bytes(data)
+
+    backfill_audio_from_disk()
+
+    with SessionLocal() as db:
+        row = db.get(Recording, saved["id"])
+        assert row.audio_data[:4] == b"RIFF"
+    assert client.get(saved["audio_url"]).status_code == 200
+
+
 def test_saved_row_keeps_the_raw_transcript_and_heading(fake_client):
     recording_id = save_story().json()["id"]
     with SessionLocal() as db:
@@ -197,6 +221,8 @@ def test_saved_row_keeps_the_raw_transcript_and_heading(fake_client):
         assert row is not None
         assert row.consent_given is True
         assert row.audio_filename.endswith(".wav")
+        assert row.audio_data
+        assert row.audio_data[:4] == b"RIFF"
         assert row.title == "नमस्कार"
         assert row.transcript == "नमस्ते."
         assert row.raw_transcript == "उम नमस्ते नमस्ते"

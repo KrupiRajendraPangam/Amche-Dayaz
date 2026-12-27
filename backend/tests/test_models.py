@@ -1,22 +1,33 @@
 """Tests for the database models' default values, using a temporary migrated database."""
 
+import os
 import uuid
-from pathlib import Path
 
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from app.models import Recording, UnansweredQuestion
+from tests.conftest import BACKEND_DIR
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+def _migrate_url() -> str:
+    return make_url(os.environ["DATABASE_URL"]).set(database="aamchem_migrate").render_as_string(hide_password=False)
 
 
 @pytest.fixture
-def migrated_session(tmp_path):
-    url = f"sqlite:///{(tmp_path / 'models.db').as_posix()}"
+def migrated_session():
+    admin_url = make_url(os.environ["DATABASE_URL"]).set(database="postgres")
+    admin = create_engine(admin_url, isolation_level="AUTOCOMMIT")
+    with admin.connect() as connection:
+        connection.execute(text("DROP DATABASE IF EXISTS aamchem_migrate"))
+        connection.execute(text("CREATE DATABASE aamchem_migrate"))
+    admin.dispose()
+
+    url = _migrate_url()
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     cfg.set_main_option("sqlalchemy.url", url)
     command.upgrade(cfg, "head")
@@ -42,6 +53,7 @@ def test_recording_gets_uuid_and_pending_status(migrated_session):
     assert uuid.UUID(recording.id).version == 4
     assert recording.transcript_status == "pending"
     assert recording.is_sample is False
+    assert recording.embedding is None
     assert recording.created_at is not None
     assert recording.updated_at is not None
 

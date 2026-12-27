@@ -2,10 +2,11 @@
  * Main UI for आमचें दायज (Our Heritage): choose a language, then record or
  * upload a family story, save it, and read or edit the transcript.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Recorder from './Recorder.jsx'
 import FamilyBook from './FamilyBook.jsx'
 import Landing from './Landing.jsx'
+import AskChat from './AskChat.jsx'
 import { IconSave, IconUpload } from './icons.jsx'
 import { LANGUAGES, languageByCode, readSavedLanguage, saveLanguage } from './languages.js'
 import { translate } from './i18n.js'
@@ -53,15 +54,20 @@ function App() {
   const [changingLanguage, setChangingLanguage] = useState(false)
   const [recordStep, setRecordStep] = useState(1)
   const [uploadPreview, setUploadPreview] = useState('')
-  const [askMode, setAskMode] = useState('')
+  const [askMode, setAskMode] = useState('type')
   const [typedQuestion, setTypedQuestion] = useState('')
+  const [askedQuestion, setAskedQuestion] = useState('')
   const [askNote, setAskNote] = useState('')
   const [questionFile, setQuestionFile] = useState(null)
+  const [chatOpen, setChatOpen] = useState(false)
+  const [chatHintOpen, setChatHintOpen] = useState(true)
   const [answer, setAnswer] = useState(null)
   const [showAnswerEnglish, setShowAnswerEnglish] = useState(false)
   const [questions, setQuestions] = useState([])
   const [questionsReady, setQuestionsReady] = useState(false)
   const [pendingQuestion, setPendingQuestion] = useState(null)
+  const [bookFocusId, setBookFocusId] = useState('')
+  const headerRef = useRef(null)
 
   const [file, setFile] = useState(null)
   const [fileSource, setFileSource] = useState('upload')
@@ -154,7 +160,8 @@ function App() {
       const result = await response.json()
       setAnswer(result)
       setShowAnswerEnglish(false)
-      setScreen('answer')
+      setChatOpen(true)
+      setChatHintOpen(false)
     } catch (err) {
       setAskNote(err.message === 'Failed to fetch' ? t('cannotReach') : err.message)
     } finally {
@@ -162,13 +169,35 @@ function App() {
     }
   }
 
+  function openChat() {
+    setChatOpen(true)
+    setChatHintOpen(false)
+  }
+
+  function closeChat() {
+    setChatOpen(false)
+  }
+
+  function askAgain() {
+    setAnswer(null)
+    setAskMode('type')
+    setAskNote('')
+    setTypedQuestion('')
+    setAskedQuestion('')
+    setQuestionFile(null)
+    setShowAnswerEnglish(false)
+  }
+
   function findTypedQuestion(question = typedQuestion) {
-    const text = question.trim()
+    const text = String(question || '').trim()
     if (!text) {
       setAskNote(t('writeFirst'))
       return
     }
     setTypedQuestion(text)
+    setAskedQuestion(text)
+    setChatOpen(true)
+    setChatHintOpen(false)
     findAnswer({
       url: '/api/ask',
       options: {
@@ -181,6 +210,7 @@ function App() {
 
   function findSpokenQuestion() {
     if (!questionFile) return
+    setAskedQuestion(t('spokenQuestion'))
     const body = new FormData()
     body.append('file', questionFile)
     body.append('language_code', uiLanguage)
@@ -269,7 +299,6 @@ function App() {
   }
 
   const busy = status === 'saving'
-  const exampleQuestions = [t('example1'), t('example2')]
   const showLanding = !uiLanguage || changingLanguage
 
   function chooseLanguage(code) {
@@ -286,6 +315,22 @@ function App() {
     if (uiLanguage) applyDocumentLanguage(uiLanguage)
   }, [uiLanguage])
 
+  useLayoutEffect(() => {
+    const header = headerRef.current
+    if (!header) return undefined
+    const apply = () => {
+      document.documentElement.style.setProperty(
+        '--app-header-height',
+        `${Math.ceil(header.getBoundingClientRect().height)}px`,
+      )
+    }
+    apply()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(apply)
+    observer.observe(header)
+    return () => observer.disconnect()
+  }, [uiLanguage, changingLanguage, screen])
+
   if (showLanding) {
     return (
       <div className="app-shell">
@@ -300,7 +345,7 @@ function App() {
 
   return (
     <div className="app-shell">
-      <header className="app-header">
+      <header className="app-header" ref={headerRef}>
         <img src="/logo-512.png" alt="" />
         <div className="brand">
           <h1 lang={ui.id}>{t('appName')}</h1>
@@ -322,7 +367,11 @@ function App() {
               key={id}
               type="button"
               className={screen === id ? 'active' : ''}
-              onClick={() => (id === 'record' ? openRecord() : setScreen(id))}
+              onClick={() => {
+                setBookFocusId('')
+                if (id === 'record') openRecord()
+                else setScreen(id)
+              }}
             >
               {t(key)}
             </button>
@@ -358,135 +407,10 @@ function App() {
                 {t('recordNew')}
               </button>
             </div>
-            <section className="card ask-card">
-              <h2>{t('askTitle')}</h2>
-              <p>{t('askHelp')}</p>
-              <p className="ask-language">
-                {t('questionLanguage')}: {languageLabel(uiLanguage)}
-              </p>
-              <button
-                type="button"
-                className="big-button"
-                onClick={() => {
-                  setAskMode('speak')
-                  setAskNote('')
-                  setQuestionFile(null)
-                }}
-              >
-                {t('speakQuestion')}
-              </button>
-              {askMode === 'speak' && (
-                <>
-                  <p>{t('speakThenFind')}</p>
-                  <Recorder
-                    language={uiLanguage}
-                    startLabel={t('speakYourQuestion')}
-                    t={t}
-                    onRecorded={(recorded) => setQuestionFile(recorded)}
-                    onCleared={() => setQuestionFile(null)}
-                    onKeep={findSpokenQuestion}
-                  />
-                </>
-              )}
-              <button
-                type="button"
-                className="big-button secondary"
-                onClick={() => {
-                  setAskMode('type')
-                  setAskNote('')
-                }}
-              >
-                {t('typeQuestion')}
-              </button>
-              {askMode === 'type' && (
-                <>
-                  <label className="field">
-                    <span>{t('yourQuestion')}</span>
-                    <input
-                      value={typedQuestion}
-                      onChange={(event) => setTypedQuestion(event.target.value)}
-                      placeholder={t('example1')}
-                    />
-                  </label>
-                  <button type="button" className="big-button" onClick={() => findTypedQuestion()} disabled={busy}>
-                    {t('findRecording')}
-                  </button>
-                </>
-              )}
-              <h3>{t('orTapExample')}</h3>
-              {exampleQuestions.map((question) => (
-                <button
-                  key={question}
-                  type="button"
-                  className="choice"
-                  onClick={() => findTypedQuestion(question)}
-                >
-                  {question}
-                </button>
-              ))}
-              {askNote && (
-                <p className="status" role="status">
-                  {askNote}
-                </p>
-              )}
-            </section>
             {listError && (
               <p className="error" role="alert">
                 {listError}
               </p>
-            )}
-          </section>
-        )}
-
-        {screen === 'answer' && answer && (
-          <section className="card answer-screen">
-            {answer.status === 'answered' ? (
-              <>
-                <h2>{t('answerTitle')}</h2>
-                <p>{answer.question}</p>
-                <p className="muted">
-                  {categoryLabel(answer.recording.category)} · {t('toldBy', { name: answer.recording.teller_name })}
-                </p>
-                <audio controls src={answer.recording.audio_url} preload="metadata">
-                  {t('cannotPlay')}
-                </audio>
-                {answer.recording.title && <h3>{answer.recording.title}</h3>}
-                <h3>{t('whatWasSaid')}</h3>
-                <p className="transcript" lang={answer.recording.language_code?.split('-')[0] || 'kok'}>
-                  {answer.recording.transcript}
-                </p>
-                {answer.recording.english_translation && (
-                  <>
-                    <button
-                      type="button"
-                      className="big-button secondary"
-                      onClick={() => setShowAnswerEnglish((open) => !open)}
-                    >
-                      {showAnswerEnglish ? t('hideEnglish') : t('showEnglish')}
-                    </button>
-                    {showAnswerEnglish && <p className="transcript">{answer.recording.english_translation}</p>}
-                  </>
-                )}
-                <button type="button" className="big-button" onClick={() => setScreen('book')}>
-                  {t('openInBook')}
-                </button>
-              </>
-            ) : (
-              <>
-                <h2>{t('notToldYet')}</h2>
-                <p>{answer.question}</p>
-                <p>{t('notToldHelp')}</p>
-                <button
-                  type="button"
-                  className="big-button"
-                  onClick={() => openRecord(answer.saved_question)}
-                >
-                  {t('recordAnswer')}
-                </button>
-                <button type="button" className="big-button secondary" onClick={() => setScreen('questions')}>
-                  {t('seeWaiting')}
-                </button>
-              </>
             )}
           </section>
         )}
@@ -689,6 +613,8 @@ function App() {
             busy={busy}
             t={t}
             languageId={ui.id}
+            focusRecordingId={bookFocusId}
+            onFocused={() => setBookFocusId('')}
             onRecord={() => openRecord()}
             onRetry={(recording) => reprocess(recording, 'retry-transcription')}
             onReprocess={reprocess}
@@ -698,13 +624,61 @@ function App() {
         )}
       </main>
 
+      <AskChat
+        open={chatOpen}
+        hintOpen={chatHintOpen}
+        t={t}
+        languageName={languageLabel(uiLanguage)}
+        languageCode={uiLanguage}
+        askMode={askMode}
+        typedQuestion={typedQuestion}
+        askedQuestion={askedQuestion}
+        askNote={askNote}
+        answer={answer}
+        showEnglish={showAnswerEnglish}
+        busy={busy}
+        categoryLabel={categoryLabel}
+        onOpen={openChat}
+        onClose={closeChat}
+        onDismissHint={() => setChatHintOpen(false)}
+        onAskMode={(mode) => {
+          setAskMode(mode)
+          setAskNote('')
+          if (mode === 'speak') setQuestionFile(null)
+        }}
+        onTypedChange={setTypedQuestion}
+        onTypedSubmit={findTypedQuestion}
+        onSpokenReady={setQuestionFile}
+        onSpokenClear={() => setQuestionFile(null)}
+        onSpokenSubmit={findSpokenQuestion}
+        onToggleEnglish={() => setShowAnswerEnglish((open) => !open)}
+        onOpenBook={() => {
+          setChatOpen(false)
+          setBookFocusId(answer?.recording?.id || '')
+          setScreen('book')
+        }}
+        onRecordAnswer={() => {
+          setChatOpen(false)
+          openRecord(answer?.saved_question)
+        }}
+        onSeeWaiting={() => {
+          setChatOpen(false)
+          setScreen('questions')
+        }}
+        onAskAgain={askAgain}
+      />
+
       <nav className="bottom-nav" aria-label="Main">
         {NAV.map(([id, key]) => (
           <button
             key={id}
             type="button"
             className={screen === id ? 'active' : ''}
-            onClick={() => (id === 'record' ? openRecord() : setScreen(id))}
+            onClick={() => {
+              setBookFocusId('')
+              if (id === 'record') openRecord()
+              else setScreen(id)
+            }}
           >
             {t(key)}
           </button>

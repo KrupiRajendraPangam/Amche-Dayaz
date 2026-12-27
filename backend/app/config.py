@@ -16,7 +16,7 @@ class Settings(BaseSettings):
 
     sarvam_api_key: str
     edit_passcode: str
-    database_url: str = f"sqlite:///{(BACKEND_DIR / 'data' / 'aamchem_dayaj.db').as_posix()}"
+    database_url: str = "postgresql+psycopg://aamchem:aamchem@localhost:5432/aamchem"
     recordings_dir: Path = BACKEND_DIR / "recordings"
 
     max_upload_mb: int = 25

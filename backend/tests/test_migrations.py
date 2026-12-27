@@ -1,27 +1,36 @@
 """Tests for the Alembic migrations: they create and remove the schema, and match the models exactly."""
 
-from pathlib import Path
+import os
 
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import make_url
 
 from app import models  # noqa: F401  (registers tables on Base.metadata)
 from app.db import Base
-
-BACKEND_DIR = Path(__file__).resolve().parents[1]
+from tests.conftest import BACKEND_DIR
 
 
 @pytest.fixture
-def migration_db(tmp_path):
-    """Alembic config pointing at a fresh, empty database file."""
-    url = f"sqlite:///{(tmp_path / 'migrate.db').as_posix()}"
+def migration_db():
+    """Alembic config pointing at a fresh, empty Postgres database."""
+    admin_url = make_url(os.environ["DATABASE_URL"]).set(database="postgres")
+    admin = create_engine(admin_url, isolation_level="AUTOCOMMIT")
+    with admin.connect() as connection:
+        connection.execute(text("DROP DATABASE IF EXISTS aamchem_migrate"))
+        connection.execute(text("CREATE DATABASE aamchem_migrate"))
+    admin.dispose()
+
+    url = make_url(os.environ["DATABASE_URL"]).set(database="aamchem_migrate").render_as_string(hide_password=False)
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     cfg.set_main_option("sqlalchemy.url", url)
-    return cfg, create_engine(url)
+    engine = create_engine(url)
+    yield cfg, engine
+    engine.dispose()
 
 
 def test_upgrade_creates_both_tables_and_the_category_index(migration_db):
@@ -32,6 +41,8 @@ def test_upgrade_creates_both_tables_and_the_category_index(migration_db):
     assert {"recordings", "unanswered_questions"} <= set(insp.get_table_names())
     index_names = {index["name"] for index in insp.get_indexes("recordings")}
     assert "ix_recordings_category" in index_names
+    columns = {column["name"] for column in insp.get_columns("recordings")}
+    assert {"embedding", "embedding_model", "audio_data"} <= columns
     engine.dispose()
 
 

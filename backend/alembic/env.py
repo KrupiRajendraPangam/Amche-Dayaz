@@ -11,6 +11,7 @@ from sqlalchemy import create_engine
 from app import models  # noqa: F401  (registers tables on Base.metadata)
 from app.config import get_settings
 from app.db import Base
+import pgvector.sqlalchemy  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:
@@ -23,21 +24,31 @@ def _database_url() -> str:
     return config.get_main_option("sqlalchemy.url") or get_settings().database_url
 
 
+def _batch_mode(url: str) -> bool:
+    return url.startswith("sqlite")
+
+
 def run_migrations_offline() -> None:
+    url = _database_url()
     context.configure(
-        url=_database_url(),
+        url=url,
         target_metadata=target_metadata,
         literal_binds=True,
-        render_as_batch=True,
+        render_as_batch=_batch_mode(url),
     )
     with context.begin_transaction():
         context.run_migrations()
 
 
 def run_migrations_online() -> None:
-    connectable = create_engine(_database_url())
+    url = _database_url()
+    connectable = create_engine(url)
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata, render_as_batch=True)
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            render_as_batch=_batch_mode(url),
+        )
         with context.begin_transaction():
             context.run_migrations()
     connectable.dispose()

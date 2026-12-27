@@ -7,18 +7,58 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 
 # Set these before the app is imported: settings and the database engine are created on import.
 _TMP = Path(tempfile.mkdtemp(prefix="aamchem-tests-"))
 os.environ["SARVAM_API_KEY"] = "test-key"
 os.environ["EDIT_PASSCODE"] = "test-passcode"
-os.environ["DATABASE_URL"] = f"sqlite:///{(_TMP / 'test.db').as_posix()}"
+if not os.environ.get("DATABASE_URL", "").startswith("postgresql"):
+    os.environ["DATABASE_URL"] = "postgresql+psycopg://aamchem:aamchem@127.0.0.1:5432/aamchem"
+
+
+def _use_test_database(url: str) -> str:
+    """Keep pytest off the family book's database."""
+    parsed = make_url(url)
+    database = parsed.database or "aamchem"
+    if not database.endswith("_test"):
+        parsed = parsed.set(database=f"{database}_test")
+    admin = create_engine(parsed.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    with admin.connect() as connection:
+        exists = connection.execute(
+            text("SELECT 1 FROM pg_database WHERE datname = :name"),
+            {"name": parsed.database},
+        ).scalar()
+        if not exists:
+            connection.execute(text(f'CREATE DATABASE "{parsed.database}"'))
+    admin.dispose()
+    return parsed.render_as_string(hide_password=False)
+
+
+os.environ["DATABASE_URL"] = _use_test_database(os.environ["DATABASE_URL"])
 os.environ["RECORDINGS_DIR"] = str(_TMP / "recordings")
 
 from app import sarvam_client  # noqa: E402
-from app.db import Base, SessionLocal, engine  # noqa: E402
+from app.db import SessionLocal  # noqa: E402
 from app.main import limiter, settings  # noqa: E402
 from app.models import Recording, UnansweredQuestion  # noqa: E402
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+
+def fake_embed_texts(texts: list[str]) -> list[list[float]]:
+    """Return stable unit vectors so tests never call Sarvam embeddings."""
+    vectors = []
+    for text in texts:
+        vector = [0.0] * 768
+        for index, char in enumerate(text.encode("utf-8")[:768]):
+            vector[index] = ((char % 17) + 1) / 17
+        norm = sum(value * value for value in vector) ** 0.5 or 1.0
+        vectors.append([value / norm for value in vector])
+    return vectors
 
 
 class FakeSpeechToText:
@@ -150,13 +190,22 @@ class FakeChat:
         self.error = None
 
     def completions(self, **kwargs):
+        return self.completions_v2(**kwargs)
+
+    def completions_v2(self, **kwargs):
         self.calls.append(kwargs)
         if self.error is not None:
             raise self.error
         content = self.content
         if content is None:
             content = json.dumps({"recording_id": self.recording_id})
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content=content, reasoning_content="The saved page matches the question.")
+                )
+            ]
+        )
 
 
 class FakeSarvamClient:
@@ -170,7 +219,9 @@ class FakeSarvamClient:
 
 @pytest.fixture(scope="session", autouse=True)
 def create_test_tables():
-    Base.metadata.create_all(engine)
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("sqlalchemy.url", os.environ["DATABASE_URL"])
+    command.upgrade(cfg, "head")
     yield
 
 
@@ -178,6 +229,11 @@ def create_test_tables():
 def reset_rate_limiter():
     limiter.reset()
     yield
+
+
+@pytest.fixture(autouse=True)
+def fake_embeddings(monkeypatch):
+    monkeypatch.setattr(sarvam_client, "embed_texts", fake_embed_texts)
 
 
 @pytest.fixture(autouse=True)
@@ -209,4 +265,3 @@ def fake_sarvam(fake_client):
 @pytest.fixture
 def recordings_dir() -> Path:
     return settings.recordings_dir
-

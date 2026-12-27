@@ -1,10 +1,13 @@
 """Save recordings, transcribe and translate them, and turn database rows into API responses."""
 
+import tempfile
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audio import audio_duration_seconds, split_audio_for_rest
@@ -12,6 +15,7 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.live_stt import transcribe_saved_with_realtime
 from app.models import Recording
+from app.embeddings import clear_recording_embedding, store_recording_embedding
 from app.languages import APP_LANGUAGES
 from app.sarvam_client import (
     DICTATE_CLIP_BYTES,
@@ -64,11 +68,44 @@ def audio_path(recording: Recording) -> Path:
     return get_settings().recordings_dir / recording.audio_filename
 
 
-def save_audio(recording_id: str, extension: str, data: bytes) -> str:
-    filename = f"{recording_id}{extension}"
-    path = get_settings().recordings_dir / filename
-    path.write_bytes(data)
-    return filename
+def recording_audio_bytes(recording: Recording) -> bytes | None:
+    """Return the saved audio. Older rows can still fall back to a local file."""
+    if recording.audio_data:
+        return recording.audio_data
+    path = audio_path(recording)
+    if path.is_file():
+        return path.read_bytes()
+    return None
+
+
+def backfill_audio_from_disk() -> None:
+    """Copy leftover local audio files into Postgres so a restart does not lose them."""
+    with SessionLocal() as db:
+        rows = db.scalars(select(Recording).where(Recording.audio_data.is_(None))).all()
+        changed = False
+        for recording in rows:
+            path = audio_path(recording)
+            if path.is_file():
+                recording.audio_data = path.read_bytes()
+                changed = True
+        if changed:
+            db.commit()
+
+
+@contextmanager
+def recording_audio_file(recording: Recording):
+    """Write the saved audio to a temporary file for tools that need a path."""
+    data = recording_audio_bytes(recording)
+    if not data:
+        raise HTTPException(404, "The audio file for this recording is missing.")
+    suffix = Path(recording.audio_filename).suffix or ".wav"
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(data)
+        path = Path(tmp.name)
+    try:
+        yield path
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def transcribe_uploaded_audio(path: Path, filename: str, mime: str, language_code: str, duration: float) -> str:
@@ -93,42 +130,42 @@ async def process_recording(recording_id: str) -> None:
         if recording is None:
             return
 
-        path = audio_path(recording)
         try:
             if not recording.transcript:
-                duration = recording.duration_seconds or 0
-                if duration <= DICTATE_JOB_SECONDS:
-                    result = await run_in_threadpool(
-                        dictate_saved_audio,
-                        path,
-                        recording.audio_filename,
-                        recording.audio_mime,
-                        recording.language_code,
-                        duration,
-                    )
-                    recording.transcript = (result.get("transcript") or "").strip() or None
-                    recording.raw_transcript = (result.get("raw_transcript") or "").strip() or None
-                    recording.title = result.get("title")
-                    recording.sarvam_job_id = result.get("job_id")
-                elif recording.source == "recording":
-                    # Dictate jobs stop at 1 hour. A longer telling still keeps a raw transcript.
-                    result = await transcribe_saved_with_realtime(path, recording.language_code)
-                    recording.transcript = (result.get("transcript") or "").strip() or None
-                    recording.raw_transcript = recording.transcript
-                    recording.title = None
-                    recording.sarvam_job_id = None
-                else:
-                    recording.transcript = await run_in_threadpool(
-                        transcribe_uploaded_audio,
-                        path,
-                        recording.audio_filename,
-                        recording.audio_mime,
-                        recording.language_code,
-                        duration,
-                    ) or None
-                    recording.raw_transcript = recording.transcript
-                    recording.title = None
-                    recording.sarvam_job_id = None
+                with recording_audio_file(recording) as path:
+                    duration = recording.duration_seconds or 0
+                    if duration <= DICTATE_JOB_SECONDS:
+                        result = await run_in_threadpool(
+                            dictate_saved_audio,
+                            path,
+                            recording.audio_filename,
+                            recording.audio_mime,
+                            recording.language_code,
+                            duration,
+                        )
+                        recording.transcript = (result.get("transcript") or "").strip() or None
+                        recording.raw_transcript = (result.get("raw_transcript") or "").strip() or None
+                        recording.title = result.get("title")
+                        recording.sarvam_job_id = result.get("job_id")
+                    elif recording.source == "recording":
+                        # Dictate jobs stop at 1 hour. A longer telling still keeps a raw transcript.
+                        result = await transcribe_saved_with_realtime(path, recording.language_code)
+                        recording.transcript = (result.get("transcript") or "").strip() or None
+                        recording.raw_transcript = recording.transcript
+                        recording.title = None
+                        recording.sarvam_job_id = None
+                    else:
+                        recording.transcript = await run_in_threadpool(
+                            transcribe_uploaded_audio,
+                            path,
+                            recording.audio_filename,
+                            recording.audio_mime,
+                            recording.language_code,
+                            duration,
+                        ) or None
+                        recording.raw_transcript = recording.transcript
+                        recording.title = None
+                        recording.sarvam_job_id = None
 
             if recording.transcript and not recording.english_translation:
                 if recording.language_code == "en-IN":
@@ -142,12 +179,16 @@ async def process_recording(recording_id: str) -> None:
 
             if recording.transcript:
                 recording.transcript_status = "ready"
+                store_recording_embedding(recording)
             else:
                 recording.transcript_status = "failed"
+                clear_recording_embedding(recording)
         except HTTPException:
             recording.transcript_status = "failed"
+            clear_recording_embedding(recording)
         except Exception:
             recording.transcript_status = "failed"
+            clear_recording_embedding(recording)
         db.commit()
 
 
@@ -165,11 +206,17 @@ def get_recording_or_404(db: Session, recording_id: str) -> Recording:
     return recording
 
 
-def measure_saved_audio(path: Path) -> float:
-    duration = audio_duration_seconds(path)
+def measure_audio_bytes(data: bytes, extension: str) -> float:
+    """Measure an upload from memory by writing a temporary file for ffprobe."""
+    with tempfile.NamedTemporaryFile(suffix=extension, delete=False) as tmp:
+        tmp.write(data)
+        path = Path(tmp.name)
+    try:
+        duration = audio_duration_seconds(path)
+    finally:
+        path.unlink(missing_ok=True)
     limit = get_settings().max_audio_seconds
     if duration > limit:
-        path.unlink(missing_ok=True)
         hours = int(limit // 3600)
         raise HTTPException(413, f"This recording is too long. The limit is {hours} hours.")
     return duration

@@ -1,11 +1,27 @@
 services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: aamchem
+      POSTGRES_PASSWORD: aamchem
+      POSTGRES_DB: aamchem
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aamchem -d aamchem"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
   backend:
     build:
       context: ./backend
       target: dev
     env_file: .env
     environment:
-      DATABASE_URL: sqlite:////app/data/aamchem_dayaj.db
+      DATABASE_URL: postgresql+psycopg://aamchem:aamchem@db:5432/aamchem
       RECORDINGS_DIR: /app/recordings
       # File-change events from Windows bind mounts do not reach the container.
       WATCHFILES_FORCE_POLLING: "true"
@@ -14,6 +30,9 @@ services:
       - "8000:8000"
     volumes:
       - ./backend:/app
+    depends_on:
+      db:
+        condition: service_healthy
 
   frontend:
     build: ./frontend
@@ -27,3 +46,6 @@ services:
       - /app/node_modules
     depends_on:
       - backend
+
+volumes:
+  postgres_data:

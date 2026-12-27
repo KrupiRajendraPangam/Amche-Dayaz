@@ -15,8 +15,41 @@ def test_ask_returns_the_matching_recording(fake_client):
     body = response.json()
     assert body["status"] == "answered"
     assert body["recording"]["id"] == saved["id"]
-    assert fake_client.chat.calls[0]["model"] == "sarvam-105b"
-    assert fake_client.chat.calls[0]["reasoning_effort"] is None
+    call = fake_client.chat.calls[0]
+    assert call["model"] == "sarvam-105b"
+    assert call["reasoning_effort"] == "low"
+    assert call["max_tokens"] >= 500
+    assert call["response_format"]["type"] == "json_schema"
+
+
+def test_ask_ignores_a_recording_id_that_is_not_in_the_book(fake_client):
+    save_story()
+    fake_client.chat.recording_id = "not-a-saved-page"
+
+    response = client.post("/api/ask", json={"question": "What did Aai say?", "language_code": "kok-IN"})
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "not_told_yet"
+
+
+def test_ask_treats_an_empty_reasoned_reply_as_not_told_yet(fake_client):
+    save_story()
+    fake_client.chat.content = None
+    fake_client.chat.recording_id = "should-not-be-used"
+    # Force the fake to return empty visible content, as when reasoning used the token budget.
+    original = fake_client.chat.completions_v2
+
+    def empty_reply(**kwargs):
+        result = original(**kwargs)
+        result.choices[0].message.content = None
+        return result
+
+    fake_client.chat.completions_v2 = empty_reply
+
+    response = client.post("/api/ask", json={"question": "What did Aai say?"})
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "not_told_yet"
 
 
 def test_ask_keeps_a_question_when_no_recording_answers_it(fake_client):
@@ -69,14 +102,12 @@ def test_recording_an_answer_clears_the_waiting_question(fake_client):
     assert client.get("/api/questions").json() == []
 
 
-def test_delete_removes_the_page_and_its_audio(fake_client, recordings_dir):
+def test_delete_removes_the_page_and_its_audio(fake_client):
     saved = save_story().json()
-    audio_name = f"{saved['id']}.wav"
-    assert (recordings_dir / audio_name).is_file()
+    assert client.get(saved["audio_url"]).status_code == 200
 
     response = client.delete(f"/api/recordings/{saved['id']}")
 
     assert response.status_code == 200
     assert client.get("/api/recordings").json() == []
     assert client.get(saved["audio_url"]).status_code == 404
-    assert not (recordings_dir / audio_name).exists()

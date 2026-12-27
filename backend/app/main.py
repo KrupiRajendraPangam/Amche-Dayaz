@@ -3,31 +3,34 @@
 import tempfile
 from pathlib import Path
 
+from contextlib import asynccontextmanager
+
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.audio import audio_duration_seconds, check_upload_type, read_limited
 from app.config import get_settings
 from app.db import get_db
+from app.embeddings import backfill_missing_embeddings, candidate_recordings, clear_recording_embedding, store_recording_embedding
 from app.languages import APP_LANGUAGES
 from app.live_stt import proxy_live_transcription
 from app.models import Recording, UnansweredQuestion
 from app.recordings import (
     CATEGORIES,
     SOURCES,
-    audio_path,
+    backfill_audio_from_disk,
     get_recording_or_404,
-    measure_saved_audio,
+    measure_audio_bytes,
     new_recording_id,
     process_recording,
+    recording_audio_bytes,
     recording_to_dict,
-    save_audio,
     uses_background_transcription,
     validate_metadata,
 )
@@ -38,7 +41,14 @@ settings.recordings_dir.mkdir(parents=True, exist_ok=True)
 
 limiter = Limiter(key_func=get_remote_address)
 
-app = FastAPI(title="Aamchem Dayaj API")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await run_in_threadpool(backfill_audio_from_disk)
+    await run_in_threadpool(backfill_missing_embeddings)
+    yield
+
+
+app = FastAPI(title="Aamchem Dayaj API", lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -102,7 +112,7 @@ def list_recordings(category: str | None = None, db: Session = Depends(get_db)):
     if category and category not in CATEGORIES:
         raise HTTPException(400, "Category must be ritual, culture, recipe or story.")
 
-    query = select(Recording).order_by(Recording.created_at.desc())
+    query = select(Recording).options(defer(Recording.audio_data)).order_by(Recording.created_at.desc())
     if category:
         query = query.where(Recording.category == category)
     rows = db.scalars(query).all()
@@ -111,16 +121,25 @@ def list_recordings(category: str | None = None, db: Session = Depends(get_db)):
 
 @app.get("/api/recordings/{recording_id}")
 def get_recording(recording_id: str, db: Session = Depends(get_db)):
-    return recording_to_dict(get_recording_or_404(db, recording_id))
+    recording = db.scalars(
+        select(Recording).options(defer(Recording.audio_data)).where(Recording.id == recording_id)
+    ).first()
+    if recording is None:
+        raise HTTPException(404, "That recording was not found.")
+    return recording_to_dict(recording)
 
 
 @app.get("/api/recordings/{recording_id}/audio")
 def get_recording_audio(recording_id: str, db: Session = Depends(get_db)):
     recording = get_recording_or_404(db, recording_id)
-    path = audio_path(recording)
-    if not path.is_file():
+    data = recording_audio_bytes(recording)
+    if not data:
         raise HTTPException(404, "The audio file for this recording is missing.")
-    return FileResponse(path, media_type=recording.audio_mime, filename=recording.audio_filename)
+    return Response(
+        content=data,
+        media_type=recording.audio_mime,
+        headers={"Content-Disposition": f'inline; filename="{recording.audio_filename}"'},
+    )
 
 
 @app.post("/api/recordings", status_code=201)
@@ -144,13 +163,8 @@ async def create_recording(
     data = await read_limited(file, settings.max_upload_mb * 1024 * 1024)
 
     recording_id = new_recording_id()
-    filename = save_audio(recording_id, extension, data)
-    path = settings.recordings_dir / filename
-    try:
-        duration = await run_in_threadpool(measure_saved_audio, path)
-    except HTTPException:
-        path.unlink(missing_ok=True)
-        raise
+    filename = f"{recording_id}{extension}"
+    duration = await run_in_threadpool(measure_audio_bytes, data, extension)
 
     recording = Recording(
         id=recording_id,
@@ -160,6 +174,7 @@ async def create_recording(
         consent_given=True,
         audio_filename=filename,
         audio_mime=(file.content_type or "application/octet-stream").split(";")[0],
+        audio_data=data,
         source=source,
         duration_seconds=round(duration, 1),
         transcript_status="pending",
@@ -222,10 +237,10 @@ async def _reprocess_recording(recording: Recording, background_tasks: Backgroun
     recording.english_translation = None
     recording.sarvam_job_id = None
     recording.transcript_status = "pending"
+    clear_recording_embedding(recording)
     db.commit()
 
-    path = audio_path(recording)
-    size = path.stat().st_size if path.is_file() else 0
+    size = len(recording_audio_bytes(recording) or b"")
     if uses_background_transcription(recording.source, recording.duration_seconds or 0, size):
         background_tasks.add_task(process_recording, recording.id)
         db.refresh(recording)
@@ -250,6 +265,7 @@ async def update_recording(
     recording.transcript = text
     recording.english_translation = None
     recording.transcript_status = "pending"
+    clear_recording_embedding(recording)
     db.commit()
 
     try:
@@ -257,8 +273,10 @@ async def update_recording(
             translate_to_english, text, recording.language_code
         )
         recording.transcript_status = "ready"
+        store_recording_embedding(recording)
     except HTTPException:
         recording.transcript_status = "failed"
+        clear_recording_embedding(recording)
         db.commit()
         raise
     db.commit()
@@ -302,11 +320,14 @@ def _save_unanswered(db: Session, question: str, language_code: str | None) -> U
 
 def _answer_question(db: Session, question: str, language_code: str | None) -> dict:
     ready = db.scalars(
-        select(Recording).where(
+        select(Recording)
+        .options(defer(Recording.audio_data))
+        .where(
             Recording.transcript_status == "ready",
             Recording.transcript.is_not(None),
         )
     ).all()
+    candidates = candidate_recordings(db, question, list(ready))
     chosen_id = choose_recording(
         question,
         [
@@ -317,8 +338,7 @@ def _answer_question(db: Session, question: str, language_code: str | None) -> d
                 "transcript": " ".join(part for part in (row.title, row.transcript) if part),
                 "english_translation": row.english_translation,
             }
-            for row in ready
-            if (row.transcript or "").strip()
+            for row in candidates
         ],
     )
     if chosen_id:
@@ -393,7 +413,6 @@ def list_questions(db: Session = Depends(get_db)):
 @app.delete("/api/recordings/{recording_id}")
 def delete_recording(recording_id: str, db: Session = Depends(get_db)):
     recording = get_recording_or_404(db, recording_id)
-    path = audio_path(recording)
     linked = db.scalars(
         select(UnansweredQuestion).where(UnansweredQuestion.answered_recording_id == recording.id)
     ).all()
@@ -401,5 +420,4 @@ def delete_recording(recording_id: str, db: Session = Depends(get_db)):
         question.answered_recording_id = None
     db.delete(recording)
     db.commit()
-    path.unlink(missing_ok=True)
     return {"status": "deleted", "id": recording_id}

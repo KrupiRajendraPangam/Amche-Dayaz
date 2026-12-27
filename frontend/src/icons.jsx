@@ -109,6 +109,33 @@ export function IconStory() {
   )
 }
 
+export function IconChat() {
+  return (
+    <Icon>
+      <path
+        fill="currentColor"
+        d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-4 3v-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm2 4v2h10V8H7Zm0 4v2h7v-2H7Z"
+      />
+    </Icon>
+  )
+}
+
+export function IconSend() {
+  return (
+    <Icon>
+      <path fill="currentColor" d="M3.4 20.6 21 12 3.4 3.4 3 10.2 14 12 3 13.8z" />
+    </Icon>
+  )
+}
+
+export function IconCloseChat() {
+  return (
+    <Icon>
+      <path fill="currentColor" d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12 19 6.4 17.6 5 12 10.6Z" />
+    </Icon>
+  )
+}
+
 export const CATEGORY_ICONS = {
   ritual: IconRitual,
   culture: IconCulture,

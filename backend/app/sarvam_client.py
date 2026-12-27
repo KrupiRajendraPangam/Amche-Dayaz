@@ -6,6 +6,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import httpx
 from fastapi import HTTPException
 from sarvamai import SarvamAI
 from sarvamai.core.api_error import ApiError
@@ -16,6 +17,29 @@ from app.languages import APP_LANGUAGES, dictate_language_code
 STT_MODEL = "saaras:v4"
 TRANSLATE_MODEL = "sarvam-translate:v1"
 CHAT_MODEL = "sarvam-105b"
+EMBED_MODEL = "embeddinggemma-2"
+EMBED_URL = "https://api.sarvam.ai/v2/embeddings"
+EMBED_DIMENSIONS = 768
+# Reasoning is on for matching. Keep the budget large enough that the JSON ID still fits after thinking.
+CHAT_REASONING_EFFORT = "low"
+CHAT_MAX_TOKENS = 2048
+CHAT_MATCH_SCHEMA = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "recording_match",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "recording_id": {
+                    "anyOf": [{"type": "string"}, {"type": "null"}],
+                }
+            },
+            "required": ["recording_id"],
+            "additionalProperties": False,
+        },
+    },
+}
 DICTATE_MODEL = "dictate-v1-2026-11-05"
 STT_LANGUAGES = APP_LANGUAGES
 TRANSLATE_LANGUAGES = APP_LANGUAGES - {"en-IN"}
@@ -61,6 +85,41 @@ def _raise_for_sarvam_error(error: ApiError, action: str) -> None:
     if status == 400:
         raise HTTPException(400, f"Sarvam could not {action}. Try a clearer recording or a shorter edit.")
     raise HTTPException(502, f"Sarvam {action} is unavailable right now. Please try again.")
+
+
+def embed_texts(texts: list[str]) -> list[list[float]]:
+    """Turn text into Sarvam embeddinggemma-2 vectors. Calls stay on the backend."""
+    if not texts:
+        return []
+    try:
+        response = httpx.post(
+            EMBED_URL,
+            headers={
+                "api-subscription-key": get_settings().sarvam_api_key,
+                "Content-Type": "application/json",
+            },
+            json={"model": EMBED_MODEL, "input": texts},
+            timeout=60,
+        )
+    except httpx.HTTPError as error:
+        raise HTTPException(502, "Sarvam embeddings are unavailable right now. Please try again.") from error
+
+    if response.status_code == 403:
+        raise HTTPException(502, "The Sarvam API key was rejected. Check SARVAM_API_KEY in .env.")
+    if response.status_code == 402:
+        raise HTTPException(502, "Sarvam credits have run out. Add credits and try again.")
+    if response.status_code == 429:
+        raise HTTPException(503, "Sarvam is receiving too many requests. Please wait a moment and try again.")
+    if response.status_code == 400:
+        raise HTTPException(400, "Sarvam could not make an embedding for this text.")
+    if response.status_code >= 400:
+        raise HTTPException(502, "Sarvam embeddings are unavailable right now. Please try again.")
+
+    rows = sorted(response.json().get("data") or [], key=lambda item: item.get("index", 0))
+    vectors = [row.get("embedding") for row in rows]
+    if len(vectors) != len(texts) or any(not isinstance(vector, list) or len(vector) != EMBED_DIMENSIONS for vector in vectors):
+        raise HTTPException(502, "Sarvam returned an embedding the book could not store.")
+    return vectors
 
 
 def transcribe_short_clip(filename: str, data: bytes, content_type: str, language_code: str) -> dict:
@@ -319,8 +378,10 @@ def choose_recording(question: str, recordings: list[dict]) -> str | None:
             "content": (
                 "You match a family question to one saved recording. "
                 "Use only the recordings given to you. "
-                "Return JSON only: {\"recording_id\": \"<id>\"} if one recording clearly answers the question. "
+                "Return JSON only: {\"recording_id\": \"<id>\"} if one recording clearly answers this exact question. "
                 "Return {\"recording_id\": null} if none of them answer it. "
+                "A recording about a different story, festival, ritual, recipe, or memory is not an answer. "
+                "If you are unsure, return null. "
                 "Do not invent a tradition, recipe, or story."
             ),
         },
@@ -330,17 +391,19 @@ def choose_recording(question: str, recordings: list[dict]) -> str | None:
         },
     ]
     try:
-        response = get_client().chat.completions(
+        response = get_client().chat.completions_v2(
             model=CHAT_MODEL,
             messages=messages,
-            reasoning_effort=None,
+            reasoning_effort=CHAT_REASONING_EFFORT,
             temperature=0.2,
-            max_tokens=200,
+            max_tokens=CHAT_MAX_TOKENS,
+            response_format=CHAT_MATCH_SCHEMA,
         )
     except ApiError as error:
         _raise_for_sarvam_error(error, "match this question")
 
     message = response.choices[0].message
+    # Thinking is stored in reasoning_content. Only the visible JSON reply can name a recording.
     chosen = _recording_id_from_reply(getattr(message, "content", None))
     allowed = {item["id"] for item in recordings}
     if chosen in allowed:

@@ -3,10 +3,13 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, String, Text
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, LargeBinary, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
+
+EMBEDDING_DIMENSIONS = 768
 
 
 def _uuid() -> str:
@@ -27,6 +30,7 @@ class Recording(Base):
     consent_given: Mapped[bool] = mapped_column(Boolean)
     audio_filename: Mapped[str] = mapped_column(String(255))
     audio_mime: Mapped[str] = mapped_column(String(100))
+    audio_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     source: Mapped[str] = mapped_column(String(20), default="recording")
     duration_seconds: Mapped[float | None] = mapped_column(Float)
     transcript: Mapped[str | None] = mapped_column(Text)
@@ -34,6 +38,8 @@ class Recording(Base):
     title: Mapped[str | None] = mapped_column(String(160))
     english_translation: Mapped[str | None] = mapped_column(Text)
     transcript_status: Mapped[str] = mapped_column(String(20), default="pending")
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+    embedding_model: Mapped[str | None] = mapped_column(String(40))
     sarvam_job_id: Mapped[str | None] = mapped_column(String(100))
     is_sample: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
