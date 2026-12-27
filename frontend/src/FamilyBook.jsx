@@ -143,6 +143,8 @@ export default function FamilyBook({
   onDelete,
   t = (key, vars) => key,
   languageId = 'en',
+  focusRecordingId = '',
+  onFocused,
 }) {
   const [wide, setWide] = useState(isWideScreen)
   const [section, setSection] = useState('')
@@ -182,6 +184,25 @@ export default function FamilyBook({
   useEffect(() => {
     if (wide) setPage((current) => current - (current % 2))
   }, [wide])
+
+  useEffect(() => {
+    if (!focusRecordingId) return
+    const story = recordings.find((item) => item.id === focusRecordingId)
+    if (!story) return
+    setSection(story.category)
+    setShowEnglish(false)
+    setEditing(false)
+    setConfirmDelete(false)
+  }, [focusRecordingId, recordings])
+
+  useEffect(() => {
+    if (!focusRecordingId || !section) return
+    const index = pages.findIndex(
+      (item) => item.story?.id === focusRecordingId && item.part === 0 && !item.english,
+    )
+    if (index < 0) return
+    setPage(wide ? index - (index % 2) : index)
+  }, [focusRecordingId, section, pages, wide])
 
   useLayoutEffect(() => {
     const spread = spreadRef.current
@@ -251,6 +272,7 @@ export default function FamilyBook({
 
   function turn(direction) {
     if (flip) return
+    onFocused?.()
     if (direction === 'prev' && section && safePage === 0) {
       playPageTurnSound()
       setSection('')
