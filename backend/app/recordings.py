@@ -12,9 +12,17 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.live_stt import transcribe_saved_with_realtime
 from app.models import Recording
-from app.sarvam_client import transcribe_short_clip, translate_to_english
+from app.languages import APP_LANGUAGES
+from app.sarvam_client import (
+    DICTATE_CLIP_BYTES,
+    DICTATE_CLIP_SECONDS,
+    DICTATE_JOB_SECONDS,
+    dictate_saved_audio,
+    transcribe_short_clip,
+    translate_to_english,
+)
 
-LANGUAGES = {"kok-IN", "mr-IN", "hi-IN"}
+LANGUAGES = APP_LANGUAGES
 CATEGORIES = {"ritual", "culture", "recipe", "story"}
 SOURCES = {"recording", "upload"}
 
@@ -25,6 +33,7 @@ def recording_to_dict(recording: Recording) -> dict:
         "teller_name": recording.teller_name,
         "language_code": recording.language_code,
         "category": recording.category,
+        "title": recording.title,
         "transcript": recording.transcript,
         "english_translation": recording.english_translation,
         "transcript_status": recording.transcript_status,
@@ -43,7 +52,7 @@ def validate_metadata(teller_name: str, language_code: str, category: str, conse
     if len(name) > 120:
         raise HTTPException(400, "The teller's name is too long.")
     if language_code not in LANGUAGES:
-        raise HTTPException(400, "Language must be Konkani, Marathi or Hindi.")
+        raise HTTPException(400, "Please choose a language from the list.")
     if category not in CATEGORIES:
         raise HTTPException(400, "Category must be ritual, culture, recipe or story.")
     if not consent_given:
@@ -87,9 +96,27 @@ async def process_recording(recording_id: str) -> None:
         path = audio_path(recording)
         try:
             if not recording.transcript:
-                if recording.source == "recording":
+                duration = recording.duration_seconds or 0
+                if duration <= DICTATE_JOB_SECONDS:
+                    result = await run_in_threadpool(
+                        dictate_saved_audio,
+                        path,
+                        recording.audio_filename,
+                        recording.audio_mime,
+                        recording.language_code,
+                        duration,
+                    )
+                    recording.transcript = (result.get("transcript") or "").strip() or None
+                    recording.raw_transcript = (result.get("raw_transcript") or "").strip() or None
+                    recording.title = result.get("title")
+                    recording.sarvam_job_id = result.get("job_id")
+                elif recording.source == "recording":
+                    # Dictate jobs stop at 1 hour. A longer telling still keeps a raw transcript.
                     result = await transcribe_saved_with_realtime(path, recording.language_code)
                     recording.transcript = (result.get("transcript") or "").strip() or None
+                    recording.raw_transcript = recording.transcript
+                    recording.title = None
+                    recording.sarvam_job_id = None
                 else:
                     recording.transcript = await run_in_threadpool(
                         transcribe_uploaded_audio,
@@ -97,16 +124,21 @@ async def process_recording(recording_id: str) -> None:
                         recording.audio_filename,
                         recording.audio_mime,
                         recording.language_code,
-                        recording.duration_seconds or 0,
+                        duration,
                     ) or None
-                recording.sarvam_job_id = None
+                    recording.raw_transcript = recording.transcript
+                    recording.title = None
+                    recording.sarvam_job_id = None
 
             if recording.transcript and not recording.english_translation:
-                recording.english_translation = await run_in_threadpool(
-                    translate_to_english,
-                    recording.transcript,
-                    recording.language_code,
-                )
+                if recording.language_code == "en-IN":
+                    recording.english_translation = recording.transcript
+                else:
+                    recording.english_translation = await run_in_threadpool(
+                        translate_to_english,
+                        recording.transcript,
+                        recording.language_code,
+                    )
 
             if recording.transcript:
                 recording.transcript_status = "ready"
@@ -119,9 +151,11 @@ async def process_recording(recording_id: str) -> None:
         db.commit()
 
 
-def uses_background_transcription(source: str, duration: float) -> bool:
-    """Recordings stream in realtime, and long uploads need several REST calls."""
-    return source == "recording" or duration > get_settings().max_rest_audio_seconds
+def uses_background_transcription(source: str, duration: float, size: int = 0) -> bool:
+    """Microphone recordings, Dictate jobs, and files too large for a clip finish in the background."""
+    if source == "recording" or duration > DICTATE_CLIP_SECONDS or size > DICTATE_CLIP_BYTES:
+        return True
+    return duration > get_settings().max_rest_audio_seconds
 
 
 def get_recording_or_404(db: Session, recording_id: str) -> Recording:

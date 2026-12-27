@@ -68,7 +68,7 @@ def test_clip_over_30_seconds_is_refused_and_sarvam_is_not_called(fake_sarvam):
 
 
 def test_unsupported_language_is_refused_and_sarvam_is_not_called(fake_sarvam):
-    response = preview(language="ta-IN")
+    response = preview(language="fr-FR")
 
     assert response.status_code == 400
     assert fake_sarvam.calls == []

@@ -8,10 +8,13 @@ The app only answers from saved family recordings. It never invents traditions a
 
 | Sarvam product | What it does in the app |
 | --- | --- |
-| Saaras v4 (speech-to-text) | Shows a live transcript preview while recording, and transcribes saved stories in Konkani (`kok-IN`), Marathi and Hindi. Microphone recordings are transcribed from the saved audio with the realtime WebSocket. Uploads use the REST API; uploads longer than 30 seconds are split into REST pieces and joined. |
-| Sarvam Translate | Adds an English version of each transcript, and updates it when the transcript is edited |
-| Sarvam 105B *(coming)* | Finds which saved recordings answer a question |
+| Saaras v4 (speech-to-text) | Shows a live transcript preview while recording, and hears a spoken question |
+| Dictate | Cleans a saved telling into a short heading and a readable story, without the repeats and false starts of speech. Clips of 30 seconds or less use `POST /v2/dictate`. Longer recordings, up to 1 hour, use a Dictate job |
+| Sarvam Translate | Adds an English version of the cleaned story, and updates it when the story is edited |
+| Sarvam 105B | Finds which saved recording answers a question |
 | Bulbul *(coming)* | Speaks short app messages in Hindi, Marathi or English |
+
+Recordings can be saved in any of the 23 languages Saaras can hear: 22 Indian languages and English. Konkani (`kok-IN`) is the main language of the book.
 
 ## Project layout
 
@@ -61,17 +64,28 @@ Sarvam is faked in the tests, so they need no API key and use no credits.
 
 ## Using the app
 
-1. Press **Record a story**.
-2. Choose the language spoken, then record with the microphone or upload an audio file (WAV, MP3, M4A, OGG, OPUS, WebM, FLAC, AAC or AMR, up to 25 MB and 2 hours).
-3. While recording you can **Stop** or **Cancel**. After stopping you can play the clip, **Record again**, or **Discard**. A live transcript preview appears while the person speaks.
-4. Enter the teller's name and category, and tick **The teller has agreed**.
-5. Press **Save story**. The saved transcript and English translation appear when they are ready. The live preview is only a guide; the archive transcript is made from the stored recording.
-6. Use the category filters to browse stories. Open a story to play the original audio, or edit the transcript. Editing updates the English translation.
-7. Press **Reprocess audio** to transcribe a saved story again from the original recording.
+1. Choose the language you want to use, then press **Continue**.
+2. Press **Record a new page**.
+3. Enter the teller's name, the language spoken, and whether the page is a ritual, culture, recipe, or story. Tick **The teller has agreed to be recorded**.
+4. Record with the microphone, or upload an audio file (WAV, MP3, M4A, MP4, AAC, OGG, OPUS, WebM, FLAC or AMR, up to 25 MB and 2 hours).
+5. While recording you can **Stop** or **Cancel**. After stopping you can play the clip, **Record again**, or **Discard**. A live transcript preview appears while the person speaks. Those words are only a guide.
+6. Press **Save this page**. The cleaned heading, story, and English translation appear when they are ready. The saved page is cleaned from the stored recording.
+7. Open the family book, choose Rituals, Culture, Recipes, or Stories, and turn the pages. Each page plays the elder's original audio. A long telling continues on the next page.
+8. On a saved page you can **Show English**, **Change this page**, **Reprocess audio**, or **Remove this page**.
+
+Dictate cleans tellings of up to 1 hour. A longer recording is still saved, and the page keeps a transcript of the spoken words.
 
 If transcription fails, the audio is kept and you can press **Retry transcript**.
 
-Question answering is coming in the next update.
+## Asking the family book
+
+1. On Home, press **Speak a question** or **Type a question**. You can also tap an example question.
+2. Spoken questions must be 30 seconds or shorter.
+3. The book finds the saved recording that answers the question and plays the elder's original audio. You can read the words, show the English version, or open that page in the book.
+4. If no saved recording answers the question, the app says **Not told yet**. The question is kept on **Questions**.
+5. Press **Record the answer** to add the elder's telling. When that page is saved, the waiting question is cleared.
+
+The app never writes a new tradition as the answer. If the book does not have the telling, it waits for the elder.
 
 On a phone, open the app over HTTPS if you want to use the microphone. Browsers block microphone access on plain HTTP except on `localhost`.
 

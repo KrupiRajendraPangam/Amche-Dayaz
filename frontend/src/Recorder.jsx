@@ -5,6 +5,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { IconClose, IconMic, IconStop } from './icons.jsx'
 import { createLiveTranscriptSession } from './liveTranscript.js'
+import { translate } from './i18n.js'
+
+const english = (key, vars) => translate('en', key, vars)
 
 function pickMimeType() {
   if (typeof MediaRecorder === 'undefined') return ''
@@ -26,8 +29,10 @@ export default function Recorder({
   onRecordingChange,
   onStopped,
   onKeep,
-  startLabel = 'Record with microphone',
+  startLabel,
+  t = english,
 }) {
+  const micLabel = startLabel || t('recordMic')
   const [phase, setPhase] = useState('idle')
   const [seconds, setSeconds] = useState(0)
   const [error, setError] = useState('')
@@ -95,7 +100,7 @@ export default function Recorder({
     discardRef.current = false
 
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setError('This browser cannot record audio. Please upload a file instead.')
+      setError(t('noMic'))
       return
     }
 
@@ -145,14 +150,14 @@ export default function Recorder({
         })
         liveRef.current = session
         await session.start(stream)
-        setLiveNote('Listening… words will appear as they are spoken.')
+        setLiveNote(t('listeningWords'))
       } catch {
-        setLiveNote('Live transcript is unavailable. You can still stop and save the recording.')
+        setLiveNote(t('liveUnavailable'))
       }
     } catch {
       stopTracks()
       setPhase('idle')
-      setError('Microphone access was blocked. Allow the microphone, or upload a file instead.')
+      setError(t('micBlocked'))
     }
   }
 
@@ -190,7 +195,7 @@ export default function Recorder({
       {phase === 'idle' && (
         <button type="button" className="big-button" onClick={start} disabled={disabled}>
           <IconMic />
-          {startLabel}
+          {micLabel}
         </button>
       )}
 
@@ -198,16 +203,16 @@ export default function Recorder({
         <div className="recorder-live">
           <p className="recording-status" role="status">
             <span className="pulse" aria-hidden="true" />
-            Recording {seconds}s
+            {t('recordingSeconds', { seconds })}
           </p>
           <div className="button-row">
             <button type="button" className="big-button recording" onClick={stop}>
               <IconStop />
-              Stop
+              {t('stop')}
             </button>
             <button type="button" className="big-button secondary" onClick={cancel}>
               <IconClose />
-              Cancel
+              {t('cancel')}
             </button>
           </div>
         </div>
@@ -217,22 +222,22 @@ export default function Recorder({
         <div className="recorder-ready">
           {previewUrl && (
             <audio controls src={previewUrl}>
-              Your browser cannot play this recording.
+              {t('cannotPlay')}
             </audio>
           )}
           <div className={onKeep ? 'stack-actions' : 'button-row'}>
             {onKeep && (
               <button type="button" className="big-button" onClick={onKeep} disabled={disabled}>
-                This recording is good
+                {t('recordingGood')}
               </button>
             )}
             <button type="button" className="big-button" onClick={start} disabled={disabled}>
               <IconMic />
-              Record again
+              {t('recordAgain')}
             </button>
             <button type="button" className="big-button secondary" onClick={discard} disabled={disabled}>
               <IconClose />
-              Discard
+              {t('discard')}
             </button>
           </div>
         </div>
@@ -240,9 +245,9 @@ export default function Recorder({
 
       {(phase === 'recording' || liveText) && (
         <div className="live-transcript" aria-live="polite">
-          <p className="live-label">Live transcript preview</p>
-          <p className="live-text">{liveText || liveNote || 'Listening…'}</p>
-          <p className="hint">The saved transcript is made from the recording after you save.</p>
+          <p className="live-label">{t('livePreview')}</p>
+          <p className="live-text">{liveText || liveNote || t('listening')}</p>
+          <p className="hint">{t('savedLater')}</p>
         </div>
       )}
 

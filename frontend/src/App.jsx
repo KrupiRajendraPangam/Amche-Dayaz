@@ -1,43 +1,33 @@
 /**
- * Main UI for आमचें दायज (Our Heritage): record or upload a family story, save it,
- * and read or edit the transcript and English translation.
+ * Main UI for आमचें दायज (Our Heritage): choose a language, then record or
+ * upload a family story, save it, and read or edit the transcript.
  */
 import { useEffect, useState } from 'react'
 import Recorder from './Recorder.jsx'
 import FamilyBook from './FamilyBook.jsx'
+import Landing from './Landing.jsx'
 import { IconSave, IconUpload } from './icons.jsx'
+import { LANGUAGES, languageByCode, readSavedLanguage, saveLanguage } from './languages.js'
+import { translate } from './i18n.js'
 import './App.css'
 
-const LANGUAGES = [
-  { code: 'kok-IN', label: 'कोंकणी (Konkani)' },
-  { code: 'mr-IN', label: 'मराठी (Marathi)' },
-  { code: 'hi-IN', label: 'हिंदी (Hindi)' },
-]
-
-const APP_NAMES = {
-  kok: 'आमचें दायज',
-  mr: 'आमचा वारसा',
-  hi: 'हमारी विरासत',
-  en: 'Our Heritage',
-}
-
 const CATEGORIES = [
-  { id: 'ritual', label: 'Ritual' },
-  { id: 'culture', label: 'Culture' },
-  { id: 'recipe', label: 'Recipe' },
-  { id: 'story', label: 'Story' },
+  { id: 'ritual', key: 'ritual' },
+  { id: 'culture', key: 'culture' },
+  { id: 'recipe', key: 'recipe' },
+  { id: 'story', key: 'story' },
 ]
 
-const EXAMPLE_QUESTIONS = [
-  'How do we make the Christmas kuswar?',
-  'What do we do on the morning of the feast?',
-  'Who keeps the family songs?',
-  'What was it like back then, when you were young, Grandma?',
-  'Why do we celebrate Ganesh Chaturthi?',
+const NAV = [
+  ['home', 'home'],
+  ['book', 'book'],
+  ['record', 'record'],
+  ['questions', 'questions'],
 ]
 
 function languageLabel(code) {
-  return LANGUAGES.find((language) => language.code === code)?.label || code
+  const language = languageByCode(code)
+  return `${language.native} (${language.english})`
 }
 
 function makePreview(file) {
@@ -48,37 +38,54 @@ function makePreview(file) {
   }
 }
 
-function categoryLabel(id) {
-  return CATEGORIES.find((item) => item.id === id)?.label || id
-}
-
-async function readError(response) {
-  const data = await response.json().catch(() => ({}))
-  return data.detail || data.error || 'Something went wrong. Please try again.'
+function applyDocumentLanguage(code) {
+  const language = languageByCode(code)
+  document.documentElement.lang = language.id
+  document.documentElement.dir = ['ur', 'ks', 'sd'].includes(language.id) ? 'rtl' : 'ltr'
 }
 
 function App() {
   const [recordings, setRecordings] = useState([])
   const [listError, setListError] = useState('')
   const [screen, setScreen] = useState('home')
+  const [uiLanguage, setUiLanguage] = useState(readSavedLanguage)
+  const [draftLanguage, setDraftLanguage] = useState('')
+  const [changingLanguage, setChangingLanguage] = useState(false)
   const [recordStep, setRecordStep] = useState(1)
   const [uploadPreview, setUploadPreview] = useState('')
-  const [nameLanguage, setNameLanguage] = useState('kok')
-  const [showTranslatedName, setShowTranslatedName] = useState(false)
   const [askMode, setAskMode] = useState('')
   const [typedQuestion, setTypedQuestion] = useState('')
   const [askNote, setAskNote] = useState('')
+  const [questionFile, setQuestionFile] = useState(null)
+  const [answer, setAnswer] = useState(null)
+  const [showAnswerEnglish, setShowAnswerEnglish] = useState(false)
+  const [questions, setQuestions] = useState([])
+  const [questionsReady, setQuestionsReady] = useState(false)
+  const [pendingQuestion, setPendingQuestion] = useState(null)
 
   const [file, setFile] = useState(null)
   const [fileSource, setFileSource] = useState('upload')
   const [tellerName, setTellerName] = useState('')
-  const [language, setLanguage] = useState('kok-IN')
+  const [language, setLanguage] = useState(readSavedLanguage() || 'kok-IN')
   const [category, setCategory] = useState('story')
   const [consent, setConsent] = useState(false)
   const [isRecording, setIsRecording] = useState(false)
 
   const [status, setStatus] = useState('idle')
   const [error, setError] = useState('')
+
+  const ui = languageByCode(uiLanguage || draftLanguage || 'kok-IN')
+  const t = (key, vars) => translate(ui.id, key, vars)
+
+  function categoryLabel(id) {
+    return t(CATEGORIES.find((item) => item.id === id)?.key || id)
+  }
+
+  async function readError(response) {
+    const data = await response.json().catch(() => ({}))
+    return data.detail || data.error || t('tryAgain')
+  }
+
   async function loadRecordings() {
     setListError('')
     try {
@@ -86,12 +93,13 @@ function App() {
       if (!response.ok) throw new Error(await readError(response))
       setRecordings(await response.json())
     } catch (err) {
-      setListError(err.message === 'Failed to fetch' ? 'Cannot reach the server. Is the backend running?' : err.message)
+      setListError(err.message === 'Failed to fetch' ? t('cannotReach') : err.message)
     }
   }
 
   useEffect(() => {
     if (screen === 'home' || screen === 'book') loadRecordings()
+    if (screen === 'questions') loadQuestions()
   }, [screen])
 
   useEffect(() => {
@@ -116,9 +124,81 @@ function App() {
     setError('')
   }
 
-  function openRecord() {
+  function openRecord(question = null) {
     resetRecordFlow()
+    setPendingQuestion(question)
     setScreen('record')
+  }
+
+  async function loadQuestions() {
+    setListError('')
+    setQuestionsReady(false)
+    try {
+      const response = await fetch('/api/questions')
+      if (!response.ok) throw new Error(await readError(response))
+      setQuestions(await response.json())
+    } catch (err) {
+      setListError(err.message === 'Failed to fetch' ? t('cannotReach') : err.message)
+    } finally {
+      setQuestionsReady(true)
+    }
+  }
+
+  async function findAnswer(request) {
+    setStatus('saving')
+    setAskNote('')
+    setError('')
+    try {
+      const response = await fetch(request.url, request.options)
+      if (!response.ok) throw new Error(await readError(response))
+      const result = await response.json()
+      setAnswer(result)
+      setShowAnswerEnglish(false)
+      setScreen('answer')
+    } catch (err) {
+      setAskNote(err.message === 'Failed to fetch' ? t('cannotReach') : err.message)
+    } finally {
+      setStatus('idle')
+    }
+  }
+
+  function findTypedQuestion(question = typedQuestion) {
+    const text = question.trim()
+    if (!text) {
+      setAskNote(t('writeFirst'))
+      return
+    }
+    setTypedQuestion(text)
+    findAnswer({
+      url: '/api/ask',
+      options: {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: text, language_code: uiLanguage }),
+      },
+    })
+  }
+
+  function findSpokenQuestion() {
+    if (!questionFile) return
+    const body = new FormData()
+    body.append('file', questionFile)
+    body.append('language_code', uiLanguage)
+    findAnswer({ url: '/api/ask/spoken', options: { method: 'POST', body } })
+  }
+
+  async function deleteRecording(recording) {
+    setStatus('saving')
+    setError('')
+    try {
+      const response = await fetch(`/api/recordings/${recording.id}`, { method: 'DELETE' })
+      if (!response.ok) throw new Error(await readError(response))
+      await loadRecordings()
+    } catch (err) {
+      setError(err.message === 'Failed to fetch' ? t('cannotReach') : err.message)
+    } finally {
+      setStatus('idle')
+    }
   }
 
   async function saveRecording() {
@@ -134,6 +214,7 @@ function App() {
     body.append('category', category)
     body.append('consent_given', consent ? 'true' : 'false')
     body.append('source', fileSource)
+    if (pendingQuestion) body.append('question_id', pendingQuestion.id)
 
     try {
       const response = await fetch('/api/recordings', {
@@ -142,10 +223,11 @@ function App() {
       })
       if (!response.ok) throw new Error(await readError(response))
       resetRecordFlow()
+      setPendingQuestion(null)
       await loadRecordings()
       setScreen('book')
     } catch (err) {
-      setError(err.message === 'Failed to fetch' ? 'Cannot reach the server. Is the backend running?' : err.message)
+      setError(err.message === 'Failed to fetch' ? t('cannotReach') : err.message)
     } finally {
       setStatus('idle')
     }
@@ -164,14 +246,10 @@ function App() {
       if (!response.ok) throw new Error(await readError(response))
       await loadRecordings()
     } catch (err) {
-      setError(err.message === 'Failed to fetch' ? 'Cannot reach the server. Is the backend running?' : err.message)
+      setError(err.message === 'Failed to fetch' ? t('cannotReach') : err.message)
     } finally {
       setStatus('idle')
     }
-  }
-
-  async function retry(recording) {
-    await reprocess(recording, 'retry-transcription')
   }
 
   async function reprocess(recording, action = 'reprocess') {
@@ -184,61 +262,69 @@ function App() {
       if (!response.ok) throw new Error(await readError(response))
       await loadRecordings()
     } catch (err) {
-      setError(err.message === 'Failed to fetch' ? 'Cannot reach the server. Is the backend running?' : err.message)
+      setError(err.message === 'Failed to fetch' ? t('cannotReach') : err.message)
     } finally {
       setStatus('idle')
     }
   }
 
   const busy = status === 'saving'
-  const showingOtherName = showTranslatedName && nameLanguage !== 'kok'
-  const appName = showingOtherName ? APP_NAMES[nameLanguage] : APP_NAMES.kok
+  const exampleQuestions = [t('example1'), t('example2')]
+  const showLanding = !uiLanguage || changingLanguage
+
+  function chooseLanguage(code) {
+    saveLanguage(code)
+    setUiLanguage(code)
+    setDraftLanguage(code)
+    setLanguage(code)
+    setChangingLanguage(false)
+    applyDocumentLanguage(code)
+    setScreen('home')
+  }
+
+  useEffect(() => {
+    if (uiLanguage) applyDocumentLanguage(uiLanguage)
+  }, [uiLanguage])
+
+  if (showLanding) {
+    return (
+      <div className="app-shell">
+        <Landing
+          selected={draftLanguage}
+          onSelect={setDraftLanguage}
+          onContinue={() => chooseLanguage(draftLanguage)}
+        />
+      </div>
+    )
+  }
 
   return (
     <div className="app-shell">
       <header className="app-header">
         <img src="/logo-512.png" alt="" />
         <div className="brand">
-          <h1 lang={showingOtherName ? nameLanguage : 'kok'}>{appName}</h1>
-          <p>Keep what is fading, for the next generation</p>
+          <h1 lang={ui.id}>{t('appName')}</h1>
+          <p lang={ui.id}>{t('tagline')}</p>
         </div>
-        <div className="lang-tools">
-          <button
-            type="button"
-            aria-label="Show the name in the other language"
-            onClick={() => setShowTranslatedName((open) => !open)}
-          >
-            ⇄
-          </button>
-          <select
-            aria-label="Language for the app name"
-            value={nameLanguage}
-            onChange={(event) => {
-              const next = event.target.value
-              setNameLanguage(next)
-              setShowTranslatedName(next !== 'kok')
-            }}
-          >
-            <option value="kok">कोंकणी</option>
-            <option value="mr">मराठी</option>
-            <option value="hi">हिंदी</option>
-            <option value="en">English</option>
-          </select>
-        </div>
+        <button
+          type="button"
+          className="change-language"
+          onClick={() => {
+            setDraftLanguage('')
+            setChangingLanguage(true)
+          }}
+        >
+          {t('changeLanguage')}
+        </button>
         <nav className="desk-nav" aria-label="Main">
-          {[
-            ['home', 'Home'],
-            ['book', 'Book'],
-            ['record', 'Record'],
-            ['questions', 'Questions'],
-          ].map(([id, label]) => (
+          {NAV.map(([id, key]) => (
             <button
               key={id}
               type="button"
               className={screen === id ? 'active' : ''}
               onClick={() => (id === 'record' ? openRecord() : setScreen(id))}
             >
-              {label}
+              {t(key)}
             </button>
           ))}
         </nav>
@@ -252,36 +338,56 @@ function App() {
                 <div className="spine" aria-hidden="true" />
                 <div className="front">
                   <img src="/logo-512.png" alt="" />
-                  <h2>आमचें दायज</h2>
-                  <p>Each page is one recording: the original voice, and the words that were spoken.</p>
+                  <h2 lang="kok">आमचें दायज</h2>
+                  <p className="home-tagline">{t('tagline')}</p>
+                  <p>{t('eachPage')}</p>
                   <p className="muted">
                     {recordings.length === 0
-                      ? 'No pages yet. Record the first page.'
-                      : `${recordings.length} recording${recordings.length === 1 ? '' : 's'} inside. Open the book, then choose Rituals, Culture, Recipes, or Stories.`}
+                      ? t('noPagesHome')
+                      : recordings.length === 1
+                        ? t('oneRecordingInside')
+                        : t('recordingsInside', { count: recordings.length })}
                   </p>
                   <button type="button" className="big-button secondary" onClick={() => setScreen('book')}>
-                    Open the family book
+                    {t('openBook')}
                   </button>
                 </div>
                 <div className="page-block" aria-hidden="true" />
               </div>
-            <button type="button" className="big-button" onClick={openRecord}>
-              Record a new page
-            </button>
+              <button type="button" className="big-button" onClick={() => openRecord()}>
+                {t('recordNew')}
+              </button>
             </div>
             <section className="card ask-card">
-              <h2>Ask the family book</h2>
-              <p>Ask a question. The book finds the elder's recording and plays it.</p>
+              <h2>{t('askTitle')}</h2>
+              <p>{t('askHelp')}</p>
+              <p className="ask-language">
+                {t('questionLanguage')}: {languageLabel(uiLanguage)}
+              </p>
               <button
                 type="button"
                 className="big-button"
                 onClick={() => {
                   setAskMode('speak')
-                  setAskNote('Finding the elder\'s recording for a question needs backend work before this can be used.')
+                  setAskNote('')
+                  setQuestionFile(null)
                 }}
               >
-                Speak a question
+                {t('speakQuestion')}
               </button>
+              {askMode === 'speak' && (
+                <>
+                  <p>{t('speakThenFind')}</p>
+                  <Recorder
+                    language={uiLanguage}
+                    startLabel={t('speakYourQuestion')}
+                    t={t}
+                    onRecorded={(recorded) => setQuestionFile(recorded)}
+                    onCleared={() => setQuestionFile(null)}
+                    onKeep={findSpokenQuestion}
+                  />
+                </>
+              )}
               <button
                 type="button"
                 className="big-button secondary"
@@ -290,38 +396,30 @@ function App() {
                   setAskNote('')
                 }}
               >
-                Type a question
+                {t('typeQuestion')}
               </button>
               {askMode === 'type' && (
                 <>
                   <label className="field">
-                    <span>Your question</span>
+                    <span>{t('yourQuestion')}</span>
                     <input
                       value={typedQuestion}
                       onChange={(event) => setTypedQuestion(event.target.value)}
-                      placeholder="How do we make the Christmas kuswar?"
+                      placeholder={t('example1')}
                     />
                   </label>
-                  <button
-                    type="button"
-                    className="big-button"
-                    onClick={() => setAskNote('Finding the elder\'s recording for a question needs backend work before this can be used.')}
-                  >
-                    Find the recording
+                  <button type="button" className="big-button" onClick={() => findTypedQuestion()} disabled={busy}>
+                    {t('findRecording')}
                   </button>
                 </>
               )}
-              <h3>Or tap an example</h3>
-              {EXAMPLE_QUESTIONS.map((question) => (
+              <h3>{t('orTapExample')}</h3>
+              {exampleQuestions.map((question) => (
                 <button
                   key={question}
                   type="button"
                   className="choice"
-                  onClick={() => {
-                    setTypedQuestion(question)
-                    setAskMode('type')
-                    setAskNote('Finding the elder\'s recording for a question needs backend work before this can be used.')
-                  }}
+                  onClick={() => findTypedQuestion(question)}
                 >
                   {question}
                 </button>
@@ -340,10 +438,80 @@ function App() {
           </section>
         )}
 
+        {screen === 'answer' && answer && (
+          <section className="card answer-screen">
+            {answer.status === 'answered' ? (
+              <>
+                <h2>{t('answerTitle')}</h2>
+                <p>{answer.question}</p>
+                <p className="muted">
+                  {categoryLabel(answer.recording.category)} · {t('toldBy', { name: answer.recording.teller_name })}
+                </p>
+                <audio controls src={answer.recording.audio_url} preload="metadata">
+                  {t('cannotPlay')}
+                </audio>
+                {answer.recording.title && <h3>{answer.recording.title}</h3>}
+                <h3>{t('whatWasSaid')}</h3>
+                <p className="transcript" lang={answer.recording.language_code?.split('-')[0] || 'kok'}>
+                  {answer.recording.transcript}
+                </p>
+                {answer.recording.english_translation && (
+                  <>
+                    <button
+                      type="button"
+                      className="big-button secondary"
+                      onClick={() => setShowAnswerEnglish((open) => !open)}
+                    >
+                      {showAnswerEnglish ? t('hideEnglish') : t('showEnglish')}
+                    </button>
+                    {showAnswerEnglish && <p className="transcript">{answer.recording.english_translation}</p>}
+                  </>
+                )}
+                <button type="button" className="big-button" onClick={() => setScreen('book')}>
+                  {t('openInBook')}
+                </button>
+              </>
+            ) : (
+              <>
+                <h2>{t('notToldYet')}</h2>
+                <p>{answer.question}</p>
+                <p>{t('notToldHelp')}</p>
+                <button
+                  type="button"
+                  className="big-button"
+                  onClick={() => openRecord(answer.saved_question)}
+                >
+                  {t('recordAnswer')}
+                </button>
+                <button type="button" className="big-button secondary" onClick={() => setScreen('questions')}>
+                  {t('seeWaiting')}
+                </button>
+              </>
+            )}
+          </section>
+        )}
+
         {screen === 'questions' && (
-          <section className="card">
-            <h2>Questions waiting for an answer</h2>
-            <p>This screen needs backend work before it can be used.</p>
+          <section className="questions-screen">
+            <h2>{t('waitingTitle')}</h2>
+            <p>{t('waitingHelp')}</p>
+            {listError && (
+              <p className="error" role="alert">
+                {listError}
+              </p>
+            )}
+            {!questionsReady && <p role="status">{t('lookingQuestions')}</p>}
+            {questionsReady && questions.length === 0 && <p>{t('noWaiting')}</p>}
+            <div className="stack-actions">
+              {questions.map((question) => (
+                <article className="card" key={question.id}>
+                  <p>{question.question_text}</p>
+                  <button type="button" className="big-button" onClick={() => openRecord(question)}>
+                    {t('recordAnswer')}
+                  </button>
+                </article>
+              ))}
+            </div>
           </section>
         )}
 
@@ -351,40 +519,41 @@ function App() {
           <section className="record-screen card">
             {busy ? (
               <>
-                <p className="steps">Saving</p>
-                <h2>Putting this recording in the book</h2>
-                <p role="status">Saving the recording and writing the words. A longer story can take a few minutes.</p>
+                <p className="steps">{t('saving')}</p>
+                <h2>{t('savingTitle')}</h2>
+                <p role="status">{t('savingHelp')}</p>
               </>
             ) : (
               <>
                 {recordStep === 1 && (
                   <>
-                    <p className="steps">Step 1 of 4 · Add a new page</p>
-                    <h2>Who is speaking?</h2>
-                    <p>Name, language, and the kind of page.</p>
+                    <p className="steps">{t('stepOf', { step: 1 })}</p>
+                    <h2>{t('whoSpeaking')}</h2>
+                    {pendingQuestion && <p>{t('answering', { question: pendingQuestion.question_text })}</p>}
+                    <p>{t('nameLanguageKind')}</p>
 
                     <label className="field">
-                      <span>Teller's name</span>
+                      <span>{t('tellerName')}</span>
                       <input value={tellerName} onChange={(event) => setTellerName(event.target.value)} required />
                     </label>
 
                     <label className="field">
-                      <span>Language spoken</span>
+                      <span>{t('languageSpoken')}</span>
                       <select value={language} onChange={(event) => setLanguage(event.target.value)}>
                         {LANGUAGES.map((lang) => (
                           <option key={lang.code} value={lang.code}>
-                            {lang.label}
+                            {languageLabel(lang.code)}
                           </option>
                         ))}
                       </select>
                     </label>
 
                     <label className="field">
-                      <span>This page is a</span>
+                      <span>{t('pageIsA')}</span>
                       <select value={category} onChange={(event) => setCategory(event.target.value)}>
                         {CATEGORIES.map((item) => (
                           <option key={item.id} value={item.id}>
-                            {item.label}
+                            {t(item.key)}
                           </option>
                         ))}
                       </select>
@@ -392,7 +561,7 @@ function App() {
 
                     <label className="check">
                       <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
-                      <span>The teller has agreed to be recorded</span>
+                      <span>{t('consent')}</span>
                     </label>
 
                     <button
@@ -401,19 +570,20 @@ function App() {
                       disabled={!tellerName.trim() || !consent}
                       onClick={() => setRecordStep(2)}
                     >
-                      Continue to record
+                      {t('continueRecord')}
                     </button>
                   </>
                 )}
 
                 {(recordStep === 2 || (recordStep === 3 && fileSource === 'recording')) && (
                   <>
-                    <p className="steps">Step {recordStep} of 4 · Add a new page</p>
-                    <h2>{recordStep === 2 ? 'Record their voice' : 'Listen, then keep or record again'}</h2>
-                    {recordStep === 2 && <p>The words below are only a guide. The saved page uses the recording.</p>}
+                    <p className="steps">{t('stepOf', { step: recordStep })}</p>
+                    <h2>{recordStep === 2 ? t('recordVoice') : t('listenKeep')}</h2>
+                    {recordStep === 2 && <p>{t('wordsGuide')}</p>}
                     <Recorder
                       language={language}
-                      startLabel="Start recording"
+                      startLabel={t('startRecording')}
+                      t={t}
                       onKeep={recordStep === 3 ? () => setRecordStep(4) : undefined}
                       onRecorded={(recorded) => {
                         clearUploadPreview()
@@ -433,10 +603,10 @@ function App() {
                     />
                     {recordStep === 2 && (
                       <label className="field upload-field">
-                        <span>Or upload an audio file</span>
+                        <span>{t('orUpload')}</span>
                         <span className="upload-control">
                           <IconUpload />
-                          Choose audio file
+                          {t('chooseFile')}
                         </span>
                         <input
                           type="file"
@@ -460,17 +630,17 @@ function App() {
 
                 {recordStep === 3 && fileSource === 'upload' && (
                   <>
-                    <p className="steps">Step 3 of 4 · Add a new page</p>
-                    <h2>Listen, then keep or choose another file</h2>
+                    <p className="steps">{t('stepOf', { step: 3 })}</p>
+                    <h2>{t('listenUpload')}</h2>
                     {uploadPreview && (
                       <audio controls src={uploadPreview}>
-                        Your browser cannot play this recording.
+                        {t('cannotPlay')}
                       </audio>
                     )}
-                    {file && <p className="status">Ready to check: {file.name}</p>}
+                    {file && <p className="status">{t('readyCheck', { name: file.name })}</p>}
                     <div className="stack-actions">
                       <button type="button" className="big-button" onClick={() => setRecordStep(4)} disabled={!file}>
-                        This recording is good
+                        {t('recordingGood')}
                       </button>
                       <button
                         type="button"
@@ -481,7 +651,7 @@ function App() {
                           setRecordStep(2)
                         }}
                       >
-                        Choose another file
+                        {t('anotherFile')}
                       </button>
                     </div>
                   </>
@@ -489,15 +659,15 @@ function App() {
 
                 {recordStep === 4 && (
                   <>
-                    <p className="steps">Step 4 of 4 · Add a new page</p>
-                    <h2>Save this page in the book</h2>
+                    <p className="steps">{t('stepOf', { step: 4 })}</p>
+                    <h2>{t('savePageTitle')}</h2>
                     <p>
                       {tellerName} · {categoryLabel(category)} · {languageLabel(language)}
                     </p>
-                    <p>The original voice is kept. The words on the page are written from that recording.</p>
+                    <p>{t('voiceKept')}</p>
                     <button type="button" className="big-button" onClick={saveRecording} disabled={!file || !consent}>
                       <IconSave />
-                      Save this page
+                      {t('savePage')}
                     </button>
                     {error && (
                       <p className="error" role="alert">
@@ -517,28 +687,26 @@ function App() {
             listError={listError}
             error={error}
             busy={busy}
-            onRecord={openRecord}
-            onRetry={retry}
+            t={t}
+            languageId={ui.id}
+            onRecord={() => openRecord()}
+            onRetry={(recording) => reprocess(recording, 'retry-transcription')}
             onReprocess={reprocess}
             onSaveTranscript={saveTranscript}
+            onDelete={deleteRecording}
           />
         )}
       </main>
 
       <nav className="bottom-nav" aria-label="Main">
-        {[
-          ['home', 'Home'],
-          ['book', 'Book'],
-          ['record', 'Record'],
-          ['questions', 'Questions'],
-        ].map(([id, label]) => (
+        {NAV.map(([id, key]) => (
           <button
             key={id}
             type="button"
             className={screen === id ? 'active' : ''}
             onClick={() => (id === 'record' ? openRecord() : setScreen(id))}
           >
-            {label}
+            {t(key)}
           </button>
         ))}
       </nav>

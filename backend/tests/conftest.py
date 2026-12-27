@@ -91,11 +91,81 @@ class FakeSpeechToTextJob:
         return FakeBatchJob(self)
 
 
+class FakeDictateJobs:
+    def __init__(self, owner):
+        self.owner = owner
+
+    def create(self, **kwargs):
+        self.owner.job_calls.append(kwargs)
+        if self.owner.error is not None:
+            raise self.owner.error
+        return SimpleNamespace(job_id="dictate-job-1", job_state="Accepted")
+
+    def get(self, job_id):
+        self.owner.get_calls.append(job_id)
+        return SimpleNamespace(
+            job_id=job_id,
+            job_state=self.owner.job_state,
+            error=self.owner.job_error,
+            result=None if self.owner.job_state != "Completed" else self.owner.response,
+        )
+
+    def delete(self, job_id):
+        self.owner.deleted.append(job_id)
+
+
+class FakeDictate:
+    """Records Dictate clip and job calls and returns cleaned story text."""
+
+    def __init__(self):
+        self.calls = []
+        self.job_calls = []
+        self.get_calls = []
+        self.deleted = []
+        self.error = None
+        self.job_state = "Completed"
+        self.job_error = None
+        self.response = SimpleNamespace(
+            transcript="उम नमस्ते नमस्ते",
+            text="नमस्ते.",
+            language_code="kok-IN",
+            request_id="dict-1",
+            degraded=None,
+            output=SimpleNamespace(text='{"title": "नमस्कार"}', degraded=None),
+        )
+        self.jobs = FakeDictateJobs(self)
+
+    def transcribe(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error is not None:
+            raise self.error
+        return self.response
+
+
+class FakeChat:
+    def __init__(self):
+        self.calls = []
+        self.recording_id = None
+        self.content = None
+        self.error = None
+
+    def completions(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error is not None:
+            raise self.error
+        content = self.content
+        if content is None:
+            content = json.dumps({"recording_id": self.recording_id})
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+
+
 class FakeSarvamClient:
     def __init__(self):
         self.speech_to_text = FakeSpeechToText()
         self.text = FakeTranslate()
         self.speech_to_text_job = FakeSpeechToTextJob()
+        self.dictate = FakeDictate()
+        self.chat = FakeChat()
 
 
 @pytest.fixture(scope="session", autouse=True)

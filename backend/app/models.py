@@ -30,6 +30,8 @@ class Recording(Base):
     source: Mapped[str] = mapped_column(String(20), default="recording")
     duration_seconds: Mapped[float | None] = mapped_column(Float)
     transcript: Mapped[str | None] = mapped_column(Text)
+    raw_transcript: Mapped[str | None] = mapped_column(Text)
+    title: Mapped[str | None] = mapped_column(String(160))
     english_translation: Mapped[str | None] = mapped_column(Text)
     transcript_status: Mapped[str] = mapped_column(String(20), default="pending")
     sarvam_job_id: Mapped[str | None] = mapped_column(String(100))

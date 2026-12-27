@@ -15,8 +15,9 @@ from sqlalchemy.orm import Session
 from app.audio import audio_duration_seconds, check_upload_type, read_limited
 from app.config import get_settings
 from app.db import get_db
+from app.languages import APP_LANGUAGES
 from app.live_stt import proxy_live_transcription
-from app.models import Recording
+from app.models import Recording, UnansweredQuestion
 from app.recordings import (
     CATEGORIES,
     SOURCES,
@@ -30,7 +31,7 @@ from app.recordings import (
     uses_background_transcription,
     validate_metadata,
 )
-from app.sarvam_client import transcribe_short_clip, translate_to_english
+from app.sarvam_client import choose_recording, transcribe_short_clip, translate_to_english
 
 settings = get_settings()
 settings.recordings_dir.mkdir(parents=True, exist_ok=True)
@@ -41,7 +42,8 @@ app = FastAPI(title="Aamchem Dayaj API")
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-STAGE1_LANGUAGES = {"kok-IN", "mr-IN", "hi-IN"}
+STAGE1_LANGUAGES = APP_LANGUAGES
+LANGUAGE_ERROR = "Please choose a language from the list."
 
 
 def _parse_consent(value: str | bool) -> bool:
@@ -68,7 +70,7 @@ async def transcribe_preview(
     language_code: str = Form("kok-IN"),
 ):
     if language_code not in STAGE1_LANGUAGES:
-        raise HTTPException(400, "Language must be Konkani (kok-IN), Marathi (mr-IN) or Hindi (hi-IN).")
+        raise HTTPException(400, LANGUAGE_ERROR)
 
     extension = check_upload_type(file)
     data = await read_limited(file, settings.max_upload_mb * 1024 * 1024)
@@ -132,6 +134,7 @@ async def create_recording(
     category: str = Form(...),
     consent_given: str = Form(...),
     source: str = Form("upload"),
+    question_id: str | None = Form(None),
     db: Session = Depends(get_db),
 ):
     name = validate_metadata(teller_name, language_code, category, _parse_consent(consent_given))
@@ -165,7 +168,16 @@ async def create_recording(
     db.commit()
     db.refresh(recording)
 
-    if uses_background_transcription(source, duration):
+    if question_id:
+        question = db.get(UnansweredQuestion, question_id)
+        if question is None:
+            raise HTTPException(404, "That question was not found.")
+        if question.answered_recording_id:
+            raise HTTPException(400, "That question already has an answer.")
+        question.answered_recording_id = recording.id
+        db.commit()
+
+    if uses_background_transcription(source, duration, len(data)):
         background_tasks.add_task(process_recording, recording.id)
         return recording_to_dict(recording)
 
@@ -205,12 +217,16 @@ async def reprocess_recording(
 
 async def _reprocess_recording(recording: Recording, background_tasks: BackgroundTasks, db: Session) -> dict:
     recording.transcript = None
+    recording.raw_transcript = None
+    recording.title = None
     recording.english_translation = None
     recording.sarvam_job_id = None
     recording.transcript_status = "pending"
     db.commit()
 
-    if uses_background_transcription(recording.source, recording.duration_seconds or 0):
+    path = audio_path(recording)
+    size = path.stat().st_size if path.is_file() else 0
+    if uses_background_transcription(recording.source, recording.duration_seconds or 0, size):
         background_tasks.add_task(process_recording, recording.id)
         db.refresh(recording)
         return recording_to_dict(recording)
@@ -248,3 +264,142 @@ async def update_recording(
     db.commit()
     db.refresh(recording)
     return recording_to_dict(recording)
+
+
+def _question_to_dict(question: UnansweredQuestion) -> dict:
+    return {
+        "id": question.id,
+        "question_text": question.question_text,
+        "language_code": question.language_code,
+        "created_at": question.created_at.isoformat() if question.created_at else None,
+    }
+
+
+def _clean_question(text: str) -> str:
+    question = " ".join(text.split())
+    if not question:
+        raise HTTPException(400, "Please ask a question.")
+    if len(question) > 500:
+        raise HTTPException(400, "That question is too long.")
+    return question
+
+
+def _save_unanswered(db: Session, question: str, language_code: str | None) -> UnansweredQuestion:
+    existing = db.scalars(
+        select(UnansweredQuestion).where(
+            UnansweredQuestion.question_text == question,
+            UnansweredQuestion.answered_recording_id.is_(None),
+        )
+    ).first()
+    if existing:
+        return existing
+    row = UnansweredQuestion(question_text=question, language_code=language_code)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def _answer_question(db: Session, question: str, language_code: str | None) -> dict:
+    ready = db.scalars(
+        select(Recording).where(
+            Recording.transcript_status == "ready",
+            Recording.transcript.is_not(None),
+        )
+    ).all()
+    chosen_id = choose_recording(
+        question,
+        [
+            {
+                "id": row.id,
+                "category": row.category,
+                "teller_name": row.teller_name,
+                "transcript": " ".join(part for part in (row.title, row.transcript) if part),
+                "english_translation": row.english_translation,
+            }
+            for row in ready
+            if (row.transcript or "").strip()
+        ],
+    )
+    if chosen_id:
+        recording = get_recording_or_404(db, chosen_id)
+        return {
+            "status": "answered",
+            "question": question,
+            "recording": recording_to_dict(recording),
+        }
+
+    saved = _save_unanswered(db, question, language_code)
+    return {
+        "status": "not_told_yet",
+        "question": question,
+        "saved_question": _question_to_dict(saved),
+    }
+
+
+@app.post("/api/ask")
+@limiter.limit(settings.save_rate_limit)
+async def ask_question(request: Request, db: Session = Depends(get_db)):
+    payload = await request.json()
+    question = _clean_question(str(payload.get("question") or ""))
+    language_code = payload.get("language_code") or "kok-IN"
+    if language_code not in STAGE1_LANGUAGES:
+        raise HTTPException(400, LANGUAGE_ERROR)
+    return await run_in_threadpool(_answer_question, db, question, language_code)
+
+
+@app.post("/api/ask/spoken")
+@limiter.limit(settings.transcribe_rate_limit)
+async def ask_spoken_question(
+    request: Request,
+    file: UploadFile = File(...),
+    language_code: str = Form("kok-IN"),
+    db: Session = Depends(get_db),
+):
+    if language_code not in STAGE1_LANGUAGES:
+        raise HTTPException(400, LANGUAGE_ERROR)
+
+    extension = check_upload_type(file)
+    data = await read_limited(file, settings.max_upload_mb * 1024 * 1024)
+    with tempfile.TemporaryDirectory() as tmp:
+        clip_path = Path(tmp) / f"question{extension}"
+        clip_path.write_bytes(data)
+        duration = await run_in_threadpool(audio_duration_seconds, clip_path)
+    if duration > settings.max_rest_audio_seconds:
+        raise HTTPException(413, "Please ask a shorter question.")
+
+    result = await run_in_threadpool(
+        transcribe_short_clip,
+        file.filename or f"question{extension}",
+        data,
+        file.content_type or "application/octet-stream",
+        language_code,
+    )
+    question = _clean_question(result.get("transcript") or "")
+    answer = await run_in_threadpool(_answer_question, db, question, language_code)
+    return {**answer, "heard": question}
+
+
+@app.get("/api/questions")
+def list_questions(db: Session = Depends(get_db)):
+    rows = db.scalars(
+        select(UnansweredQuestion)
+        .where(UnansweredQuestion.answered_recording_id.is_(None))
+        .order_by(UnansweredQuestion.created_at.desc())
+    ).all()
+    return [_question_to_dict(row) for row in rows]
+
+
+@app.delete("/api/recordings/{recording_id}")
+def delete_recording(recording_id: str, db: Session = Depends(get_db)):
+    recording = get_recording_or_404(db, recording_id)
+    path = audio_path(recording)
+    linked = db.scalars(
+        select(UnansweredQuestion).where(UnansweredQuestion.answered_recording_id == recording.id)
+    ).all()
+    for question in linked:
+        question.answered_recording_id = None
+    db.delete(recording)
+    db.commit()
+    path.unlink(missing_ok=True)
+    return {"status": "deleted", "id": recording_id}

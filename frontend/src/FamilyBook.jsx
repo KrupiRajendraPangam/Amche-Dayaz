@@ -2,69 +2,99 @@
  * Family Book: a cover, a choice of Rituals, Culture, Recipes, or Stories,
  * then page-turning transcripts. Long tellings continue on the next page.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { FALLBACK_LAYOUT, measureStoryLayout, paginateText } from './bookPages.js'
 
 const SECTIONS = [
-  { id: 'ritual', label: 'Rituals' },
-  { id: 'culture', label: 'Culture' },
-  { id: 'recipe', label: 'Recipes' },
-  { id: 'story', label: 'Stories' },
+  { id: 'ritual', key: 'rituals' },
+  { id: 'culture', key: 'cultures' },
+  { id: 'recipe', key: 'recipes' },
+  { id: 'story', key: 'stories' },
 ]
 
-function sectionLabel(id) {
-  return SECTIONS.find((item) => item.id === id)?.label || id
+function sectionLabel(id, t) {
+  return t(SECTIONS.find((item) => item.id === id)?.key || id)
 }
 
-function formatDate(value) {
+function formatDate(value, languageId) {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-}
-
-function splitText(text, limit) {
-  const words = (text || '').trim().split(/\s+/).filter(Boolean)
-  const chunks = []
-  let current = ''
-  words.forEach((word) => {
-    const next = current ? `${current} ${word}` : word
-    if (current && next.length > limit) {
-      chunks.push(current)
-      current = word
-    } else {
-      current = next
-    }
-  })
-  if (current) chunks.push(current)
-  return chunks.length ? chunks : ['']
-}
-
-function pageLimits(wide) {
-  return wide ? { first: 230, next: 390, last: 170 } : { first: 88, next: 150, last: 64 }
-}
-
-function pagesForStory(story, wide, showEnglish) {
-  const transcript = story.transcript || ''
-  const body =
-    showEnglish && story.english_translation ? `${transcript} English: ${story.english_translation}` : transcript
-  const limits = pageLimits(wide)
-  const pages = []
-  let remaining = body.trim()
-  let first = true
-  while (remaining || pages.length === 0) {
-    const chunks = splitText(remaining, first ? limits.first : limits.next)
-    pages.push({ type: 'story', story, part: pages.length, parts: 1, text: chunks[0] || '' })
-    remaining = chunks.slice(1).join(' ')
-    first = false
-    if (!remaining) break
+  try {
+    return date.toLocaleDateString(languageId === 'od' ? 'or' : languageId, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    })
+  } catch {
+    return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
   }
+}
 
-  const last = pages[pages.length - 1]
-  if (last.text.length > limits.last) {
-    const pieces = splitText(last.text, limits.last)
-    last.text = pieces[0]
-    pieces.slice(1).forEach((chunk) => {
-      pages.push({ type: 'story', story, part: pages.length, parts: 1, text: chunk })
+let pageTurnContext = null
+
+function playPageTurnSound() {
+  if (prefersReducedMotion()) return
+  const AudioCtx = window.AudioContext || window.webkitAudioContext
+  if (!AudioCtx) return
+  try {
+    if (!pageTurnContext) pageTurnContext = new AudioCtx()
+    const ctx = pageTurnContext
+    if (ctx.state === 'suspended') ctx.resume()
+
+    const duration = 0.32
+    const sampleCount = Math.floor(ctx.sampleRate * duration)
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate)
+    const data = buffer.getChannelData(0)
+    for (let i = 0; i < sampleCount; i += 1) {
+      const t = i / sampleCount
+      const flick = t < 0.12 ? 1 - t / 0.12 : 0
+      const rustle = Math.sin(Math.PI * t) ** 1.35
+      data[i] = (Math.random() * 2 - 1) * (flick * 0.55 + rustle * 0.7)
+    }
+
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    const band = ctx.createBiquadFilter()
+    band.type = 'bandpass'
+    band.frequency.value = 1650 + Math.random() * 500
+    band.Q.value = 0.65
+    const high = ctx.createBiquadFilter()
+    high.type = 'highpass'
+    high.frequency.value = 650
+    const gain = ctx.createGain()
+    const now = ctx.currentTime
+    gain.gain.setValueAtTime(0.0001, now)
+    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.018)
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration)
+    source.connect(band)
+    band.connect(high)
+    high.connect(gain)
+    gain.connect(ctx.destination)
+    source.start()
+  } catch {
+    // Page turning still works if the browser cannot play a sound.
+  }
+}
+
+function pagesForStory(story, showEnglish, layout) {
+  const caps = layout || FALLBACK_LAYOUT
+  const withEnglish = Boolean(showEnglish && story.english_translation)
+  const pages = paginateText(story.transcript || '', caps, { endsHere: !withEnglish }).map((page) => ({
+    type: 'story',
+    story,
+    text: page.text,
+    lines: page.lines,
+  }))
+  if (withEnglish) {
+    paginateText(story.english_translation, caps, { english: true, endsHere: true }).forEach((page) => {
+      pages.push({
+        type: 'story',
+        story,
+        text: page.text,
+        lines: page.lines,
+        english: true,
+      })
     })
   }
 
@@ -83,14 +113,14 @@ function prefersReducedMotion() {
   return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
 }
 
-function buildPages(recordings, section, wide, showEnglish) {
+function buildPages(recordings, section, showEnglish, layouts) {
   if (!recordings.length) return [{ type: 'cover' }, { type: 'empty' }]
   if (!section) return [{ type: 'cover' }, { type: 'choose' }]
   const sectionStories = recordings.filter((item) => item.category === section)
   if (!sectionStories.length) return [{ type: 'section-empty', category: section }]
   const pages = []
   sectionStories.forEach((story) => {
-    pagesForStory(story, wide, showEnglish).forEach((page) => pages.push(page))
+    pagesForStory(story, showEnglish, layouts?.[story.id]).forEach((page) => pages.push(page))
   })
   pages.push({ type: 'section-end', category: section })
   return pages
@@ -110,6 +140,9 @@ export default function FamilyBook({
   onRetry,
   onReprocess,
   onSaveTranscript,
+  onDelete,
+  t = (key, vars) => key,
+  languageId = 'en',
 }) {
   const [wide, setWide] = useState(isWideScreen)
   const [section, setSection] = useState('')
@@ -119,12 +152,17 @@ export default function FamilyBook({
   const [flipTo, setFlipTo] = useState(null)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [layouts, setLayouts] = useState({})
   const flipToken = useRef(0)
   const touchX = useRef(null)
+  const spreadRef = useRef(null)
+  const measureRef = useRef(null)
+  const layoutKey = useRef('')
 
   const pages = useMemo(
-    () => buildPages(recordings, section, wide, showEnglish),
-    [recordings, section, wide, showEnglish],
+    () => buildPages(recordings, section, showEnglish, layouts),
+    [recordings, section, showEnglish, layouts],
   )
   const count = pages.length
   const safePage = Math.min(page, Math.max(0, count - 1))
@@ -145,6 +183,56 @@ export default function FamilyBook({
     if (wide) setPage((current) => current - (current % 2))
   }, [wide])
 
+  useLayoutEffect(() => {
+    const spread = spreadRef.current
+    const probe = measureRef.current
+    if (!spread || !probe || !section) return undefined
+
+    const measure = () => {
+      const pageWidth = wide ? spread.clientWidth / 2 : spread.clientWidth
+      const pageHeight = spread.clientHeight
+      if (pageWidth < 40 || pageHeight < 40) return
+      probe.style.width = `${pageWidth}px`
+      probe.style.height = `${pageHeight}px`
+
+      const next = {}
+      recordings
+        .filter((story) => story.category === section)
+        .forEach((story) => {
+          const layout = measureStoryLayout(probe, story, {
+            section: sectionLabel(story.category, t),
+            continued: t('continued', { section: sectionLabel(story.category, t) }),
+            english: t('english'),
+            englishContinued: t('englishContinued'),
+            toldBy: t('toldBy', { name: story.teller_name }),
+            date: story.created_at ? formatDate(story.created_at, languageId) : '',
+          })
+          if (layout) next[story.id] = layout
+        })
+
+      const key = JSON.stringify(next)
+      if (key !== layoutKey.current) {
+        layoutKey.current = key
+        setLayouts(next)
+      }
+    }
+
+    let cancelled = false
+    const run = () => {
+      if (!cancelled) measure()
+    }
+    run()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(run) : null
+    observer?.observe(spread)
+    window.addEventListener('resize', run)
+    document.fonts?.ready?.then(run)
+    return () => {
+      cancelled = true
+      observer?.disconnect()
+      window.removeEventListener('resize', run)
+    }
+  }, [recordings, section, wide, languageId])
+
   useEffect(() => {
     function onKey(event) {
       if (event.key === 'ArrowRight') turn('next')
@@ -164,6 +252,7 @@ export default function FamilyBook({
   function turn(direction) {
     if (flip) return
     if (direction === 'prev' && section && safePage === 0) {
+      playPageTurnSound()
       setSection('')
       setShowEnglish(false)
       setEditing(false)
@@ -178,6 +267,7 @@ export default function FamilyBook({
     if (wide) nextIds.push(pages[nextPage + 1]?.story?.id)
     if (!nextIds.includes(currentId)) setShowEnglish(false)
     setEditing(false)
+    playPageTurnSound()
     const reduce = prefersReducedMotion()
     if (reduce) {
       setPage(nextPage)
@@ -187,7 +277,7 @@ export default function FamilyBook({
     flipToken.current = token
     setFlip(direction)
     setFlipTo(nextPage)
-    window.setTimeout(() => finishTurn(token, nextPage), 650)
+    window.setTimeout(() => finishTurn(token, nextPage), 720)
   }
 
   function choose(nextSection) {
@@ -207,132 +297,142 @@ export default function FamilyBook({
   function renderPage(item, pageNumber) {
     if (!item) {
       return (
-        <article className="book-page">
+        <article className="book-page paper-page">
           <div className="page-body">
-            <h2>End of the book</h2>
-            <p>Turn back to read another page.</p>
+            <h2>{t('endBook')}</h2>
+            <p>{t('turnBackRead')}</p>
           </div>
-          <p className="page-foot">Page {pageNumber} of {count}</p>
+          <p className="page-foot">{t('pageOf', { page: pageNumber, count })}</p>
         </article>
       )
     }
 
     if (item.type === 'cover') {
       return (
-        <article className="book-page cover-page">
+        <article className="book-page paper-page cover-page">
           <div className="page-body">
             <img src="/logo-512.png" alt="" />
             <h2>आमचें दायज</h2>
-            <p>Keep what is fading, for the next generation</p>
-            <p>Turn the page, then choose what you want to read.</p>
-            <p className="muted">Rituals, Culture, Recipes, Stories</p>
+            <p>{t('tagline')}</p>
+            <p>{t('turnThenChoose')}</p>
+            <p className="muted">{t('sectionList')}</p>
           </div>
-          <p className="page-foot">Page {pageNumber} of {count}</p>
+          <p className="page-foot">{t('pageOf', { page: pageNumber, count })}</p>
         </article>
       )
     }
 
     if (item.type === 'choose') {
       return (
-        <article className="book-page">
+        <article className="book-page paper-page">
           <div className="page-body">
-            <h2>What do you want to read?</h2>
-            <p>Choose one part of the family book.</p>
+            <h2>{t('whatRead')}</h2>
+            <p>{t('choosePart')}</p>
             <div className="category-list">
               {SECTIONS.map((entry) => (
                 <button key={entry.id} type="button" className="choice" onClick={() => choose(entry.id)}>
-                  {entry.label}
+                  {t(entry.key)}
                 </button>
               ))}
             </div>
           </div>
-          <p className="page-foot">Page {pageNumber} of {count}</p>
+          <p className="page-foot">{t('pageOf', { page: pageNumber, count })}</p>
         </article>
       )
     }
 
     if (item.type === 'empty') {
       return (
-        <article className="book-page">
+        <article className="book-page paper-page">
           <div className="page-body">
-            <h2>No pages yet</h2>
-            <p>Record a story, ritual, recipe, or family custom. It will become the first page.</p>
+            <h2>{t('noPagesBook')}</h2>
+            <p>{t('firstPageHelp')}</p>
             <button type="button" className="big-button" onClick={onRecord}>
-              Record the first page
+              {t('recordFirst')}
             </button>
           </div>
-          <p className="page-foot">Page {pageNumber} of {count}</p>
+          <p className="page-foot">{t('pageOf', { page: pageNumber, count })}</p>
         </article>
       )
     }
 
     if (item.type === 'section-empty') {
       return (
-        <article className="book-page">
+        <article className="book-page paper-page">
           <div className="page-body">
-            <h2>{sectionLabel(item.category)}</h2>
-            <p>Nothing has been recorded here yet.</p>
+            <h2>{sectionLabel(item.category, t)}</h2>
+            <p>{t('nothingHere')}</p>
             <button type="button" className="big-button" onClick={onRecord}>
-              Record a new page
+              {t('recordNew')}
             </button>
             <button type="button" className="big-button secondary" onClick={chooseAgain}>
-              Choose another part
+              {t('chooseAnother')}
             </button>
           </div>
-          <p className="page-foot">{sectionLabel(item.category)}</p>
+          <p className="page-foot">{sectionLabel(item.category, t)}</p>
         </article>
       )
     }
 
     if (item.type === 'section-end') {
       return (
-        <article className="book-page">
+        <article className="book-page paper-page">
           <div className="page-body">
-            <h2>End of {sectionLabel(item.category)}</h2>
-            <p>Turn back to read again, or choose another part of the book.</p>
+            <h2>{t('endSection', { section: sectionLabel(item.category, t) })}</h2>
+            <p>{t('endSectionHelp')}</p>
             <button type="button" className="big-button" onClick={chooseAgain}>
-              Choose another part
+              {t('chooseAnother')}
             </button>
           </div>
-          <p className="page-foot">Page {pageNumber} of {count}</p>
+          <p className="page-foot">{t('pageOf', { page: pageNumber, count })}</p>
         </article>
       )
     }
 
     const story = item.story
     const lastPart = item.part === item.parts - 1
-    const lang = story.language_code?.split('-')[0] || 'kok'
+    const lang = item.english ? 'en' : story.language_code?.split('-')[0] || 'kok'
+    const firstEnglish = item.english && !pages.find((page) => page.story?.id === story.id && page.english && page.part < item.part)
 
     return (
-      <article className={`book-page${pageNumber % 2 === 0 ? ' right-page' : ''}`}>
+      <article className={`book-page paper-page story-page${pageNumber % 2 === 0 ? ' right-page' : ''}`}>
         <div className="page-body">
-          {item.part > 0 ? (
-            <p className="continued">{sectionLabel(story.category)} · continued</p>
+          {item.english ? (
+            <p className={firstEnglish ? 'kicker' : 'continued'}>{firstEnglish ? t('english') : t('englishContinued')}</p>
+          ) : item.part > 0 ? (
+            <p className="continued">{t('continued', { section: sectionLabel(story.category, t) })}</p>
           ) : (
             <>
-              <p className="kicker">{sectionLabel(story.category)}</p>
-              <h2>Told by {story.teller_name}</h2>
-              {story.created_at && <p className="muted">{formatDate(story.created_at)}</p>}
+              <p className="kicker">{sectionLabel(story.category, t)}</p>
+              {story.title ? (
+                <>
+                  <h2>{story.title}</h2>
+                  <p className="muted">{t('toldBy', { name: story.teller_name })}</p>
+                </>
+              ) : (
+                <h2>{t('toldBy', { name: story.teller_name })}</h2>
+              )}
+              {story.created_at && <p className="muted">{formatDate(story.created_at, languageId)}</p>}
             </>
           )}
 
           <audio controls src={story.audio_url} preload="metadata">
-            Your browser cannot play this recording.
+            {t('cannotPlay')}
           </audio>
 
           {story.transcript_status === 'pending' && (
             <p className="status" role="status">
-              The words are still being written from this recording.
+              {t('writingWords')}
             </p>
           )}
 
           {story.transcript_status === 'failed' && (
             <div>
               <p className="error" role="alert">
-                The audio is saved, but the words are not ready yet.
+                {t('wordsNotReady')}
               </p>
               <button type="button" className="big-button" onClick={() => onRetry(story)} disabled={busy}>
-                Retry transcript
+                {t('retryTranscript')}
               </button>
             </div>
           )}
@@ -340,7 +440,7 @@ export default function FamilyBook({
           {editing && lastPart ? (
             <div>
               <label className="field">
-                <span>Transcript</span>
+                <span>{t('transcript')}</span>
                 <textarea rows="5" value={draft} onChange={(event) => setDraft(event.target.value)} />
               </label>
               <button
@@ -352,36 +452,47 @@ export default function FamilyBook({
                   setEditing(false)
                 }}
               >
-                Save transcript
+                {t('saveTranscript')}
               </button>
             </div>
           ) : (
             item.text && (
-              <p className="transcript" lang={showEnglish && lastPart ? undefined : lang}>
-                {item.text}
-              </p>
+              <div className="lined-writing">
+                {(item.lines?.length ? item.lines : [{ text: item.text, startsParagraph: true }]).map((line, index) => (
+                  <p
+                    key={`${item.story.id}-${item.part}-${index}`}
+                    className={`story-line${line.startsParagraph ? ' para-start' : ''}`}
+                    lang={lang}
+                  >
+                    {line.text}
+                  </p>
+                ))}
+              </div>
             )
           )}
 
-          {!lastPart && item.text && <p className="muted">Turn the page to keep reading.</p>}
+          {!lastPart && item.text && <p className="muted">{t('keepReading')}</p>}
+
+          {story.english_translation && !editing && (
+            <button
+              type="button"
+              className="big-button secondary"
+              onClick={() => {
+                const nextEnglish = !showEnglish
+                const nextPages = buildPages(recordings, section, nextEnglish, layouts)
+                setShowEnglish(nextEnglish)
+                const target = nextEnglish
+                  ? nextPages.findIndex((page) => page.story?.id === story.id && page.english)
+                  : nextPages.findIndex((page) => page.story?.id === story.id && page.part === 0)
+                setPage(target < 0 ? 0 : wide ? target - (target % 2) : target)
+              }}
+            >
+              {showEnglish ? t('hideEnglish') : t('showEnglish')}
+            </button>
+          )}
 
           {lastPart && story.transcript && !editing && (
             <div className="stack-actions">
-              {story.english_translation && (
-                <button
-                  type="button"
-                  className="big-button secondary"
-                  onClick={() => {
-                    const nextEnglish = !showEnglish
-                    const nextPages = buildPages(recordings, section, wide, nextEnglish)
-                    const start = nextPages.findIndex((item) => item.story?.id === story.id && item.part === 0)
-                    setShowEnglish(nextEnglish)
-                    setPage(start < 0 ? 0 : wide ? start - (start % 2) : start)
-                  }}
-                >
-                  {showEnglish ? 'Hide English' : 'Show English'}
-                </button>
-              )}
               <button
                 type="button"
                 className="choice"
@@ -390,15 +501,38 @@ export default function FamilyBook({
                   setDraft(story.transcript)
                 }}
               >
-                Change this page
+                {t('changePage')}
               </button>
               <button type="button" className="choice" onClick={() => onReprocess(story)} disabled={busy}>
-                Reprocess audio
+                {t('reprocess')}
               </button>
+              {!confirmDelete ? (
+                <button type="button" className="choice" onClick={() => setConfirmDelete(true)}>
+                  {t('removePage')}
+                </button>
+              ) : (
+                <div className="stack-actions">
+                  <p>{t('removeConfirm')}</p>
+                  <button
+                    type="button"
+                    className="big-button"
+                    disabled={busy}
+                    onClick={async () => {
+                      await onDelete(story)
+                      setConfirmDelete(false)
+                    }}
+                  >
+                    {t('remove')}
+                  </button>
+                  <button type="button" className="big-button secondary" onClick={() => setConfirmDelete(false)}>
+                    {t('keepPage')}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
-        <p className="page-foot">Page {pageNumber} of {count}</p>
+        <p className="page-foot">{t('pageOf', { page: pageNumber, count })}</p>
       </article>
     )
   }
@@ -421,9 +555,7 @@ export default function FamilyBook({
   return (
     <section className="book-shell">
       <p className="book-help">
-        {section
-          ? `Reading ${sectionLabel(section)}. Turn the page to keep reading.`
-          : 'Open the book, then choose Rituals, Culture, Recipes, or Stories.'}
+        {section ? t('readingSection', { section: sectionLabel(section, t) }) : t('openThenChoose')}
       </p>
       {listError && (
         <p className="error" role="alert">
@@ -448,25 +580,56 @@ export default function FamilyBook({
           if (delta > 40) turn('prev')
         }}
       >
+        <div className="page-stack left" aria-hidden="true" />
         <div className="page-stack" aria-hidden="true" />
-        <div className={`book-spread ${wide ? 'wide' : ''}`}>
+        <div className={`book-spread ${wide ? 'wide' : ''}`} ref={spreadRef}>
           {renderPage(spreadLeft, (flip && wide && flip === 'prev' ? flipTo : shown) + 1)}
           {wide && renderPage(spreadRight, Math.min((flip && wide && flip === 'prev' ? flipTo : shown) + 2, count))}
         </div>
-        {flip && <div className={`flip-leaf ${flip}`}>{renderPage(leafPage, leafNumber)}</div>}
-        <button type="button" className="page-corner prev" onClick={() => turn('prev')} disabled={atStart} aria-label="Turn back">
-          <span>Back</span>
+        <div className="book-measure" ref={measureRef} aria-hidden="true">
+          <article className="book-page paper-page story-page">
+            <div className="page-body">
+              <p className="kicker" data-measure="kicker">Stories</p>
+              <p className="continued" data-measure="continued">Stories · continued</p>
+              <h2 data-measure="title">Heading</h2>
+              <p className="muted" data-measure="told-by">Told by</p>
+              <p className="muted" data-measure="date">Date</p>
+              <div className="measure-audio" />
+              <div className="lined-writing">
+                <p className="story-line">आ</p>
+              </div>
+              <p className="muted" data-measure="keep-reading">Turn the page to keep reading.</p>
+              <button type="button" className="big-button secondary" data-measure="show-english" tabIndex={-1}>
+                Show English
+              </button>
+              <div className="stack-actions" data-measure="actions">
+                <button type="button" className="choice" tabIndex={-1}>Change this page</button>
+                <button type="button" className="choice" tabIndex={-1}>Reprocess audio</button>
+                <button type="button" className="choice" tabIndex={-1}>Remove this page</button>
+              </div>
+            </div>
+            <p className="page-foot">Page 1 of 1</p>
+          </article>
+        </div>
+        {flip && (
+          <div className={`flip-leaf ${flip}`}>
+            {renderPage(leafPage, leafNumber)}
+            <div className="flip-shade" aria-hidden="true" />
+          </div>
+        )}
+        <button type="button" className="page-corner prev" onClick={() => turn('prev')} disabled={atStart} aria-label={t('turnBack')}>
+          <span>{t('back')}</span>
         </button>
-        <button type="button" className="page-corner next" onClick={() => turn('next')} disabled={atEnd} aria-label="Turn the page">
-          <span>Turn</span>
+        <button type="button" className="page-corner next" onClick={() => turn('next')} disabled={atEnd} aria-label={t('turnPage')}>
+          <span>{t('turn')}</span>
         </button>
       </div>
       <div className="page-turn-row">
         <button type="button" className="page-btn" onClick={() => turn('prev')} disabled={atStart}>
-          Turn back
+          {t('turnBack')}
         </button>
         <button type="button" className="page-btn" onClick={() => turn('next')} disabled={atEnd}>
-          Turn the page
+          {t('turnPage')}
         </button>
       </div>
     </section>

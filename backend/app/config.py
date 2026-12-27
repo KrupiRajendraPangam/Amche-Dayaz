@@ -20,9 +20,9 @@ class Settings(BaseSettings):
     recordings_dir: Path = BACKEND_DIR / "recordings"
 
     max_upload_mb: int = 25
-    # Sarvam REST speech-to-text accepts clips of at most 30 seconds.
+    # Dictate cleans clips of at most 30 seconds. Longer files use a Dictate job.
     max_rest_audio_seconds: float = 30.0
-    # Saved stories may be up to 2 hours. Uploads longer than 30 seconds are split for REST.
+    # Saved stories may be up to 2 hours. Dictate jobs clean recordings up to 1 hour.
     max_audio_seconds: float = 2 * 60 * 60
     transcribe_rate_limit: str = "10/minute"
     save_rate_limit: str = "10/minute"

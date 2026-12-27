@@ -12,6 +12,7 @@ const savedStory = {
   teller_name: 'Aai',
   language_code: 'kok-IN',
   category: 'story',
+  title: 'Fox story',
   transcript: 'नमस्कार',
   english_translation: 'Hello',
   transcript_status: 'ready',
@@ -34,6 +35,7 @@ async function openBookSection(name) {
 }
 
 beforeEach(() => {
+  window.localStorage.setItem('aamche-dayaz-language', 'en-IN')
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url) => {
@@ -47,19 +49,50 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  window.localStorage.clear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
 describe('story screen', () => {
+  it('asks for a language before the book opens', async () => {
+    window.localStorage.removeItem('aamche-dayaz-language')
+    render(<App />)
+
+    expect(screen.getByRole('heading', { name: /which language do you want to use/i })).toBeTruthy()
+    expect(screen.getByText('Our Heritage')).toBeTruthy()
+    expect(screen.getByText(/preserve what is fading, for the next generation/i)).toBeTruthy()
+    expect(screen.getByText(/record family rituals, recipes, and stories/i)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^continue$/i }).disabled).toBe(true)
+    expect(screen.getByRole('option', { name: /कोंकणी/ })).toBeTruthy()
+    expect(screen.getByRole('option', { name: /தமிழ்/ })).toBeTruthy()
+    await userEvent.click(screen.getByRole('option', { name: /मराठी/ }))
+    expect(screen.getByRole('heading', { name: /तुम्हाला कोणती भाषा वापरायची आहे/ })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /पुढे जा/ }))
+
+    expect(await screen.findByRole('button', { name: /नवे पान रेकॉर्ड करा/ })).toBeTruthy()
+    expect(window.localStorage.getItem('aamche-dayaz-language')).toBe('mr-IN')
+  })
+
   it('shows the title and a record button', async () => {
     render(<App />)
 
-    expect(screen.getByRole('heading', { level: 1, name: 'आमचें दायज' })).toBeTruthy()
-    expect(screen.getByText(/keep what is fading, for the next generation/i)).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: 'Our Heritage' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'आमचें दायज' })).toBeTruthy()
+    expect(screen.getAllByText(/preserve what is fading, for the next generation/i).length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: /record a new page/i })).toBeTruthy()
     expect(screen.getByRole('heading', { name: /ask the family book/i })).toBeTruthy()
+    expect(screen.queryByLabelText(/language of the question/i)).toBeNull()
+    expect(screen.getByText(/language of the question: English \(English\)/i)).toBeTruthy()
     expect(screen.getByRole('button', { name: /speak a question/i })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /christmas kuswar/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /morning of the feast/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /family songs/i })).toBeNull()
+    expect(screen.getByRole('button', { name: /when you were young, grandma/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /ganesh chaturthi/i })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /how is a wedding celebrated in our family/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /what food do we cook for a festival/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /which story did you hear when you were a child/i })).toBeNull()
     expect(await screen.findByText(/no pages yet/i)).toBeTruthy()
   })
 
@@ -69,7 +102,7 @@ describe('story screen', () => {
 
     expect(screen.getByText(/step 1 of 4/i)).toBeTruthy()
     expect(screen.getByLabelText(/teller's name/i)).toBeTruthy()
-    expect(screen.getByLabelText(/language spoken/i).value).toBe('kok-IN')
+    expect(screen.getByLabelText(/language spoken/i).value).toBe('en-IN')
     expect(screen.getByLabelText(/this page is a/i)).toBeTruthy()
     expect(screen.queryByLabelText(/edit passcode/i)).toBeNull()
     expect(screen.getByLabelText(/teller has agreed/i)).toBeTruthy()
@@ -84,7 +117,8 @@ describe('story screen', () => {
     render(<App />)
     await openBookSection('Stories')
 
-    expect(await screen.findByText('Told by Aai')).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Fox story' })).toBeTruthy()
+    expect(screen.getByText('Told by Aai')).toBeTruthy()
     expect(screen.getByText('नमस्कार')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /show english/i }))
     expect(screen.getByText(/Hello/)).toBeTruthy()
@@ -148,6 +182,71 @@ describe('story screen', () => {
     await userEvent.click(screen.getByRole('button', { name: /reprocess audio/i }))
 
     expect(await screen.findByText('पूर्ण गोष्ट')).toBeTruthy()
+  })
+
+  it('finds a saved recording for a typed question', async () => {
+    fetch.mockImplementation(async (url) => {
+      if (String(url) === '/api/ask') {
+        return jsonResponse({
+          status: 'answered',
+          question: 'What did Aai say?',
+          recording: savedStory,
+        })
+      }
+      if (String(url) === '/api/recordings') return jsonResponse([savedStory])
+      return jsonResponse({})
+    })
+    render(<App />)
+    await userEvent.click(screen.getByRole('button', { name: /type a question/i }))
+    await userEvent.type(screen.getByLabelText(/your question/i), 'What did Aai say?')
+    await userEvent.click(screen.getByRole('button', { name: /find the recording/i }))
+
+    const askCall = fetch.mock.calls.find(([url]) => String(url) === '/api/ask')
+    expect(JSON.parse(askCall[1].body).language_code).toBe('en-IN')
+    expect(await screen.findByRole('heading', { name: /this recording answers the question/i })).toBeTruthy()
+    expect(screen.getByText('नमस्कार')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /show english/i }))
+    expect(screen.getByText('Hello')).toBeTruthy()
+  })
+
+  it('keeps a question that has not been told yet', async () => {
+    fetch.mockImplementation(async (url) => {
+      if (String(url) === '/api/ask') {
+        return jsonResponse({
+          status: 'not_told_yet',
+          question: 'What was it like back then, when you were young, Grandma?',
+          saved_question: { id: 'q-1', question_text: 'What was it like back then, when you were young, Grandma?' },
+        })
+      }
+      if (String(url) === '/api/questions') {
+        return jsonResponse([{ id: 'q-1', question_text: 'What was it like back then, when you were young, Grandma?' }])
+      }
+      return jsonResponse([])
+    })
+    render(<App />)
+    await userEvent.click(screen.getByRole('button', { name: /when you were young, grandma/i }))
+
+    expect(await screen.findByRole('heading', { name: /not told yet/i })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /see waiting questions/i }))
+    expect(await screen.findByText('What was it like back then, when you were young, Grandma?')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /record the answer/i })).toBeTruthy()
+  })
+
+  it('asks before removing a saved page', async () => {
+    fetch.mockImplementation(async (url, options) => {
+      if (options?.method === 'DELETE' && String(url) === '/api/recordings/rec-1') return jsonResponse({ status: 'deleted' })
+      if (String(url) === '/api/recordings') {
+        const removed = fetch.mock.calls.some(([, callOptions]) => callOptions?.method === 'DELETE')
+        return jsonResponse(removed ? [] : [savedStory])
+      }
+      return jsonResponse({})
+    })
+    render(<App />)
+    await openBookSection('Stories')
+    await userEvent.click(await screen.findByRole('button', { name: /remove this page/i }))
+    expect(screen.getByText(/the original recording will be removed/i)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText(/no pages yet/i)).toBeTruthy()
   })
 
   it('shows the server error when saving fails', async () => {

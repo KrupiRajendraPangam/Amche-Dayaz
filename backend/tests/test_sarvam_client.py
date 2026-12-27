@@ -4,7 +4,7 @@ import pytest
 from fastapi import HTTPException
 from sarvamai.core.api_error import ApiError
 
-from app.sarvam_client import transcribe_short_clip
+from app.sarvam_client import dictate_clip, transcribe_short_clip
 
 
 def test_sends_a_saaras_v4_transcribe_request(fake_sarvam):
@@ -27,7 +27,7 @@ def test_returns_transcript_language_and_request_id(fake_sarvam):
 
 def test_unsupported_language_never_calls_sarvam(fake_sarvam):
     with pytest.raises(HTTPException) as info:
-        transcribe_short_clip("clip.wav", b"abc", "audio/wav", "ta-IN")
+        transcribe_short_clip("clip.wav", b"abc", "audio/wav", "fr-FR")
     assert info.value.status_code == 400
     assert fake_sarvam.calls == []
 
@@ -50,3 +50,21 @@ def test_sarvam_errors_become_clear_app_errors(fake_sarvam, sarvam_status, app_s
 
     assert info.value.status_code == app_status
     assert message_part.lower() in info.value.detail.lower()
+
+
+def test_dictate_clip_asks_for_clean_story_text(fake_client):
+    result = dictate_clip("clip.wav", b"abc", "audio/wav", "od-IN")
+
+    assert fake_client.dictate.calls[0]["language_code"] == "or-IN"
+    assert fake_client.dictate.calls[0]["mode"] == "transcribe"
+    assert fake_client.dictate.calls[0]["style"]["preset"] == "clean"
+    assert fake_client.dictate.calls[0]["model"] == "dictate-v1-2026-11-05"
+    assert result["transcript"] == "नमस्ते."
+    assert result["raw_transcript"] == "उम नमस्ते नमस्ते"
+    assert result["title"] == "नमस्कार"
+
+
+def test_dictate_drops_a_heading_that_adds_too_much(fake_client):
+    fake_client.dictate.response.output.text = '{"title": "' + ("लांब " * 30) + '"}'
+    result = dictate_clip("clip.wav", b"abc", "audio/wav", "kok-IN")
+    assert result["title"] is None

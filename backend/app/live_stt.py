@@ -10,9 +10,10 @@ from sarvamai import AsyncSarvamAI, RealtimeAudioInput, RealtimeEnd
 
 from app.audio import convert_to_pcm16k
 from app.config import get_settings
+from app.languages import APP_LANGUAGES, realtime_language_code
 
-# Same languages the story form accepts. Kept here to avoid a circular import with recordings.
-LANGUAGES = {"kok-IN", "mr-IN", "hi-IN"}
+# Same languages the story form accepts.
+LANGUAGES = APP_LANGUAGES
 
 # 100 ms of 16 kHz mono 16-bit PCM. Realtime rejects frames larger than 500 ms.
 PCM_CHUNK_BYTES = 3200
@@ -25,7 +26,7 @@ def get_realtime_client() -> AsyncSarvamAI:
 def open_realtime_session(language_code: str):
     """Open a Saaras v4 realtime session for live partial transcripts."""
     return get_realtime_client().speech_to_text_realtime_streaming.connect(
-        language_code=language_code,
+        language_code=realtime_language_code(language_code),
         model="saaras:v4",
         stream_type="balanced",
         mode="transcribe",
