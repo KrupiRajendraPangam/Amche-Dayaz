@@ -217,6 +217,48 @@ describe('story screen', () => {
     expect(await screen.findByRole('heading', { name: 'Fox story' })).toBeTruthy()
   })
 
+  it('opens the book on the highlighted reference passage', async () => {
+    const intro = 'The fox walked through the forest for many days. '.repeat(12).trim()
+    const passage = 'Then the fox found the river.'
+    const story = { ...savedStory, transcript: `${intro}\n\n${passage}` }
+    fetch.mockImplementation(async (url) => {
+      if (String(url) === '/api/ask') {
+        return jsonResponse({
+          status: 'answered',
+          question: 'What did the fox find?',
+          recording: story,
+          refined_answer: 'The fox found a river.',
+          matched_chunk: {
+            chunk_index: 1,
+            text: passage,
+            char_start: intro.length + 2,
+            char_end: story.transcript.length,
+          },
+        })
+      }
+      if (String(url) === '/api/recordings') return jsonResponse([story])
+      return jsonResponse({})
+    })
+    const { container } = render(<App />)
+    await userEvent.click(screen.getByRole('button', { name: /open the family book chat/i }))
+    await userEvent.click(screen.getByRole('button', { name: /type a question/i }))
+    await userEvent.type(screen.getByLabelText(/your question/i), 'What did the fox find?')
+    await userEvent.click(screen.getByRole('button', { name: /find the recording/i }))
+
+    expect(await screen.findByText('The fox found a river.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /show reference/i }))
+    await userEvent.click(screen.getByRole('button', { name: /open this page in the book/i }))
+
+    expect((await screen.findByText(passage)).tagName).toBe('MARK')
+    expect(container.querySelectorAll('mark.story-highlight')).toHaveLength(1)
+
+    const [home, book] = container.querySelectorAll('.desk-nav button')
+    await userEvent.click(home)
+    await userEvent.click(book)
+    expect(container.querySelector('.cover-page')).toBeTruthy()
+    expect(container.querySelector('mark.story-highlight')).toBeNull()
+  })
+
   it('keeps a question that has not been told yet', async () => {
     fetch.mockImplementation(async (url) => {
       if (String(url) === '/api/ask') {

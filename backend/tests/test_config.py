@@ -32,6 +32,11 @@ def test_defaults_match_the_plan(monkeypatch):
     assert settings.database_url.startswith("postgresql+psycopg://")
     assert settings.database_url.endswith("/aamchem")
     assert settings.recordings_dir.name == "recordings"
+    assert settings.chunk_chars == 800
+    assert settings.chunk_overlap_sentences == 1
+    assert settings.ask_vector_candidates == 24
+    assert settings.ask_rerank_candidates == 12
+    assert settings.ask_chunks_per_recording == 2
 
 
 def test_environment_variables_override_defaults(monkeypatch, tmp_path):

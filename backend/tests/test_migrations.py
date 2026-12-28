@@ -38,7 +38,9 @@ def test_upgrade_creates_both_tables_and_the_category_index(migration_db):
     command.upgrade(cfg, "head")
 
     insp = inspect(engine)
-    assert {"recordings", "unanswered_questions"} <= set(insp.get_table_names())
+    assert {"recordings", "recording_chunks", "unanswered_questions"} <= set(insp.get_table_names())
+    chunk_indexes = {index["name"] for index in insp.get_indexes("recording_chunks")}
+    assert "ix_recording_chunks_recording_id" in chunk_indexes
     index_names = {index["name"] for index in insp.get_indexes("recordings")}
     assert "ix_recordings_category" in index_names
     columns = {column["name"] for column in insp.get_columns("recordings")}
@@ -64,5 +66,6 @@ def test_downgrade_removes_both_tables(migration_db):
 
     tables = set(inspect(engine).get_table_names())
     assert "recordings" not in tables
+    assert "recording_chunks" not in tables
     assert "unanswered_questions" not in tables
     engine.dispose()
