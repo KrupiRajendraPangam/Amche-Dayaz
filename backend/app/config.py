@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     transcribe_rate_limit: str = "10/minute"
     save_rate_limit: str = "10/minute"
 
+    # Ask retrieval: longest paragraph kept whole, overlap inside split paragraphs,
+    # and how many chunks each stage keeps.
+    chunk_chars: int = 800
+    chunk_overlap_sentences: int = 1
+    ask_vector_candidates: int = 24
+    ask_rerank_candidates: int = 12
+    ask_chunks_per_recording: int = 2
+
 
 @lru_cache
 def get_settings() -> Settings:

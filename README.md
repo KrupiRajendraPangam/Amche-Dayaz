@@ -11,8 +11,8 @@ The app only answers from saved family recordings. It never invents traditions a
 | Saaras v4 (speech-to-text) | Shows a live transcript preview while recording, and hears a spoken question |
 | Dictate | Cleans a saved telling into a short heading and a readable story, without the repeats and false starts of speech. Clips of 30 seconds or less use `POST /v2/dictate`. Longer recordings, up to 1 hour, use a Dictate job |
 | Sarvam Translate | Adds an English version of the cleaned story, and updates it when the story is edited |
-| Sarvam embeddings (`embeddinggemma-2`) | Stores a meaning vector when a page is saved, then shortlists the closest pages for a question |
-| Sarvam 105B | Reasons over those closest pages and finds which recording answers a question |
+| Sarvam embeddings (`embeddinggemma-2`) | Stores a meaning vector for each passage of a saved page, then shortlists the closest passages for a question |
+| Sarvam 105B | Reasons over those closest passages and finds which one answers a question |
 
 Recordings can be saved in any of the 23 languages Saaras can hear: 22 Indian languages and English. Konkani (`kok-IN`) is the main language of the book.
 
@@ -51,7 +51,7 @@ Open http://localhost:5173.
 - The API runs at http://localhost:8000 (health check: http://localhost:8000/api/health).
 - Database migrations run automatically on start.
 - Postgres keeps the book, including each saved recording's original audio, in the Docker volume `postgres_data`.
-- On start, the backend copies any leftover local audio files into the database, then fills in any missing Sarvam embeddings for saved pages.
+- On start, the backend copies any leftover local audio files into the database, then fills in any missing Sarvam passage embeddings for saved pages in the background.
 - Code changes reload automatically in both the frontend and the backend.
 
 If you change `.env`, restart with `docker compose down` and then `docker compose up`.
@@ -84,7 +84,7 @@ If transcription fails, the audio is kept and you can press **Retry transcript**
 
 1. Open the chat button on the right. The popup says **Ask any question you want**. The chat header says **Ask any question to get a quick answer about anything you want to know.**
 2. Type a question, or press **Speak a question**. Spoken questions must be 30 seconds or shorter.
-3. The book shortlists the closest saved pages with Sarvam embeddings, then Sarvam 105B chooses the recording that answers the question. The chat plays the elder's original audio. You can read the words, show the English version, or open that page in the book.
+3. Each saved transcript is split into its paragraphs, and only a very long paragraph is divided further. Each passage gets its own Sarvam embedding. The book shortlists the passages closest to the question, then Sarvam 105B chooses the passage that answers it. Sarvam 105B then writes a short answer using only that passage. The chat shows this answer and plays the elder's original audio. Open **Show reference** to read the elder's exact words or the English version. **Open in book** goes to that page and highlights the passage the answer came from.
 4. If no saved recording answers the question, the app says **Not told yet**. The question is kept on **Questions**.
 5. Press **Record the answer** to add the elder's telling. When that page is saved, the waiting question is cleared.
 

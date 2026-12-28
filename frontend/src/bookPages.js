@@ -192,6 +192,42 @@ export function paginateText(text, layout, options = {}) {
   return pages
 }
 
+function countWords(text) {
+  return String(text || '').split(/\s+/).filter(Boolean).length
+}
+
+// Backend offsets count Unicode code points.
+export function highlightWords(transcript, highlight) {
+  if (!transcript || !highlight?.text) return null
+  const chars = Array.from(transcript)
+  const { char_start: start, char_end: end } = highlight
+  if (chars.slice(start, end).join('') !== highlight.text) return null
+  const first = countWords(chars.slice(0, start).join(''))
+  return { first, last: first + countWords(highlight.text) }
+}
+
+export function markHighlight(pages, range) {
+  let word = 0
+  return pages.map((page) => ({
+    ...page,
+    lines: page.lines.map((line) => {
+      const words = line.text.split(' ')
+      const from = Math.max(range.first - word, 0)
+      const to = Math.min(range.last - word, words.length)
+      word += words.length
+      if (from >= to) return line
+      return {
+        ...line,
+        highlight: {
+          before: words.slice(0, from).join(' '),
+          marked: words.slice(from, to).join(' '),
+          after: words.slice(to).join(' '),
+        },
+      }
+    }),
+  }))
+}
+
 function readFont(element) {
   if (!element) return ''
   const style = getComputedStyle(element)

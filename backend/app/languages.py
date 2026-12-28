@@ -28,6 +28,33 @@ APP_LANGUAGES = {
 }
 
 
+LANGUAGE_NAMES = {
+    "as-IN": "Assamese",
+    "bn-IN": "Bengali",
+    "brx-IN": "Bodo",
+    "doi-IN": "Dogri",
+    "en-IN": "English",
+    "gu-IN": "Gujarati",
+    "hi-IN": "Hindi",
+    "kn-IN": "Kannada",
+    "kok-IN": "Konkani",
+    "ks-IN": "Kashmiri",
+    "mai-IN": "Maithili",
+    "ml-IN": "Malayalam",
+    "mni-IN": "Manipuri",
+    "mr-IN": "Marathi",
+    "ne-IN": "Nepali",
+    "od-IN": "Odia",
+    "pa-IN": "Punjabi",
+    "sa-IN": "Sanskrit",
+    "sat-IN": "Santali",
+    "sd-IN": "Sindhi",
+    "ta-IN": "Tamil",
+    "te-IN": "Telugu",
+    "ur-IN": "Urdu",
+}
+
+
 def realtime_language_code(language_code: str) -> str:
     """Realtime Saaras uses or-IN for Odia. The rest of the app stores od-IN."""
     return "or-IN" if language_code == "od-IN" else language_code

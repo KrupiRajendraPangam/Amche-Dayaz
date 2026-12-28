@@ -2,7 +2,7 @@
  * Tests for filling book pages by ruled lines and continuing at a paragraph.
  */
 import { describe, expect, it } from 'vitest'
-import { paginateText, splitParagraphs, wrapParagraph } from './bookPages.js'
+import { highlightWords, markHighlight, paginateText, splitParagraphs, wrapParagraph } from './bookPages.js'
 
 const layout = {
   first: 3,
@@ -52,6 +52,23 @@ describe('book pages', () => {
 
   it('wraps a long word group onto the next ruled line', () => {
     expect(wrapParagraph('one two three four', null, 9)).toEqual(['one two', 'three', 'four'])
+  })
+
+  it('marks the words of a referenced passage across pages', () => {
+    const text = '😀 one two.\n\nthree four five six seven eight nine.\n\nten eleven.'
+    const passage = 'four five six seven eight'
+    const start = Array.from(text.slice(0, text.indexOf(passage))).length
+    const range = highlightWords(text, { text: passage, char_start: start, char_end: start + passage.length })
+    const pages = markHighlight(paginateText(text, layout), range)
+    const lines = pages.flatMap((page) => page.lines)
+
+    expect(lines.filter((line) => line.highlight).map((line) => line.highlight.marked).join(' ')).toBe(passage)
+    lines.forEach((line) => {
+      if (!line.highlight) return
+      const { before, marked, after } = line.highlight
+      expect([before, marked, after].filter(Boolean).join(' ')).toBe(line.text)
+    })
+    expect(highlightWords(text, { text: 'changed', char_start: 0, char_end: 7 })).toBeNull()
   })
 
   it('keeps the page before the ending as full as it can', () => {

@@ -19,7 +19,9 @@ def test_ask_returns_the_matching_recording(fake_client):
     assert call["model"] == "sarvam-105b"
     assert call["reasoning_effort"] == "low"
     assert call["max_tokens"] >= 500
-    assert call["response_format"]["type"] == "json_schema"
+    assert call["temperature"] == 0.2
+    assert "response_format" not in call
+    assert body["matched_chunk"]["chunk_index"] == 0
 
 
 def test_ask_ignores_a_recording_id_that_is_not_in_the_book(fake_client):

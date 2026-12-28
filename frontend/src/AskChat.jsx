@@ -2,12 +2,38 @@
  * Right-side family-book chat. A popup invites a question, then the panel
  * finds a saved recording and plays the elder's original audio.
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import Recorder from './Recorder.jsx'
 import { IconChat, IconCloseChat, IconMic, IconSend } from './icons.jsx'
 
 function BookAvatar() {
   return <img className="ask-avatar" src="/logo-512.png" alt="" />
+}
+
+function Reference({ t, children }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  return (
+    <div className={open ? 'ask-reference is-open' : 'ask-reference'}>
+      <button
+        type="button"
+        className="ask-reference-toggle"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span>{open ? t('hideReference') : t('showReference')}</span>
+        <svg className="ask-reference-arrow" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+          <path d="M5 7.5l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <div id={id} className="ask-reference-body">
+          {children}
+        </div>
+      )}
+    </div>
+  )
 }
 
 export default function AskChat({
@@ -42,10 +68,54 @@ export default function AskChat({
   const typing = askMode !== 'speak'
   const shownQuestion = answer?.question || askedQuestion
   const threadRef = useRef(null)
+  const recording = answer?.recording
+  const chunk = answer?.matched_chunk
+  const refined = chunk && answer.refined_answer
+  const spokenLang = recording?.language_code?.split('-')[0] || 'kok'
+
+  const source = recording && (
+    <>
+      <p className="muted">
+        {categoryLabel(recording.category)} · {t('toldBy', { name: recording.teller_name })}
+      </p>
+      {recording.title && <h3>{recording.title}</h3>}
+      {chunk ? (
+        <div className="ask-passage">
+          <p className="ask-passage-label">{t('whatWasSaid')}</p>
+          <div className="ask-passage" lang={spokenLang}>
+            {chunk.context_before && <p className="ask-context">…{chunk.context_before}</p>}
+            <p className="transcript">{chunk.text}</p>
+            {chunk.context_after && <p className="ask-context">{chunk.context_after}…</p>}
+          </div>
+        </div>
+      ) : (
+        <p className="transcript" lang={spokenLang}>
+          {recording.transcript}
+        </p>
+      )}
+      {recording.english_translation && (
+        <>
+          <button type="button" className="ask-chip" onClick={onToggleEnglish}>
+            {showEnglish ? t('hideEnglish') : t('showEnglish')}
+          </button>
+          {showEnglish && <p className="transcript">{recording.english_translation}</p>}
+        </>
+      )}
+      <button type="button" className="ask-chip solid" onClick={onOpenBook}>
+        {t('openInBook')}
+      </button>
+    </>
+  )
 
   useEffect(() => {
     const thread = threadRef.current
     if (!thread || (!shownQuestion && !busy && !answer)) return
+    const refinedAnswer = thread.querySelector('.ask-refined')
+    if (refinedAnswer) {
+      const row = refinedAnswer.closest('.ask-row')
+      thread.scrollTop += row.getBoundingClientRect().top - thread.getBoundingClientRect().top - 8
+      return
+    }
     thread.scrollTop = thread.scrollHeight
   }, [open, shownQuestion, busy, answer, askMode])
 
@@ -102,28 +172,15 @@ export default function AskChat({
               <div className="ask-row book">
                 <BookAvatar />
                 <div className="ask-bubble book ask-answer">
-                  <p className="ask-answer-title">{t('answerTitle')}</p>
-                  <p className="muted">
-                    {categoryLabel(answer.recording.category)} · {t('toldBy', { name: answer.recording.teller_name })}
-                  </p>
-                  <audio controls src={answer.recording.audio_url} preload="metadata">
+                  {refined ? (
+                    <p className="ask-refined">{refined}</p>
+                  ) : (
+                    <p className="ask-answer-title">{t('answerTitle')}</p>
+                  )}
+                  <audio controls src={recording.audio_url} preload="metadata">
                     {t('cannotPlay')}
                   </audio>
-                  {answer.recording.title && <h3>{answer.recording.title}</h3>}
-                  <p className="transcript" lang={answer.recording.language_code?.split('-')[0] || 'kok'}>
-                    {answer.recording.transcript}
-                  </p>
-                  {answer.recording.english_translation && (
-                    <>
-                      <button type="button" className="ask-chip" onClick={onToggleEnglish}>
-                        {showEnglish ? t('hideEnglish') : t('showEnglish')}
-                      </button>
-                      {showEnglish && <p className="transcript">{answer.recording.english_translation}</p>}
-                    </>
-                  )}
-                  <button type="button" className="ask-chip solid" onClick={onOpenBook}>
-                    {t('openInBook')}
-                  </button>
+                  {refined ? <Reference t={t}>{source}</Reference> : source}
                   <button type="button" className="ask-chip" onClick={onAskAgain}>
                     {t('askAgain')}
                   </button>

@@ -12,7 +12,7 @@ from sarvamai import SarvamAI
 from sarvamai.core.api_error import ApiError
 
 from app.config import get_settings
-from app.languages import APP_LANGUAGES, dictate_language_code
+from app.languages import APP_LANGUAGES, LANGUAGE_NAMES, dictate_language_code
 
 STT_MODEL = "saaras:v4"
 TRANSLATE_MODEL = "sarvam-translate:v1"
@@ -22,24 +22,8 @@ EMBED_URL = "https://api.sarvam.ai/v2/embeddings"
 EMBED_DIMENSIONS = 768
 # Reasoning is on for matching. Keep the budget large enough that the JSON ID still fits after thinking.
 CHAT_REASONING_EFFORT = "low"
-CHAT_MAX_TOKENS = 2048
-CHAT_MATCH_SCHEMA = {
-    "type": "json_schema",
-    "json_schema": {
-        "name": "recording_match",
-        "strict": True,
-        "schema": {
-            "type": "object",
-            "properties": {
-                "recording_id": {
-                    "anyOf": [{"type": "string"}, {"type": "null"}],
-                }
-            },
-            "required": ["recording_id"],
-            "additionalProperties": False,
-        },
-    },
-}
+CHAT_MAX_TOKENS = 12000
+ANSWER_MAX_CHARS = 1200
 DICTATE_MODEL = "dictate-v1-2026-11-05"
 STT_LANGUAGES = APP_LANGUAGES
 TRANSLATE_LANGUAGES = APP_LANGUAGES - {"en-IN"}
@@ -87,6 +71,14 @@ def _raise_for_sarvam_error(error: ApiError, action: str) -> None:
     raise HTTPException(502, f"Sarvam {action} is unavailable right now. Please try again.")
 
 
+class EmbeddingError(HTTPException):
+    """An embedding failure that records whether trying again may help."""
+
+    def __init__(self, status_code: int, detail: str, retryable: bool = False):
+        super().__init__(status_code, detail)
+        self.retryable = retryable
+
+
 def embed_texts(texts: list[str]) -> list[list[float]]:
     """Turn text into Sarvam embeddinggemma-2 vectors. Calls stay on the backend."""
     if not texts:
@@ -102,18 +94,26 @@ def embed_texts(texts: list[str]) -> list[list[float]]:
             timeout=60,
         )
     except httpx.HTTPError as error:
-        raise HTTPException(502, "Sarvam embeddings are unavailable right now. Please try again.") from error
+        raise EmbeddingError(
+            502, "Sarvam embeddings are unavailable right now. Please try again.", retryable=True
+        ) from error
 
     if response.status_code == 403:
-        raise HTTPException(502, "The Sarvam API key was rejected. Check SARVAM_API_KEY in .env.")
+        raise EmbeddingError(502, "The Sarvam API key was rejected. Check SARVAM_API_KEY in .env.")
     if response.status_code == 402:
-        raise HTTPException(502, "Sarvam credits have run out. Add credits and try again.")
+        raise EmbeddingError(502, "Sarvam credits have run out. Add credits and try again.")
     if response.status_code == 429:
-        raise HTTPException(503, "Sarvam is receiving too many requests. Please wait a moment and try again.")
+        raise EmbeddingError(
+            503, "Sarvam is receiving too many requests. Please wait a moment and try again.", retryable=True
+        )
     if response.status_code == 400:
-        raise HTTPException(400, "Sarvam could not make an embedding for this text.")
+        raise EmbeddingError(400, "Sarvam could not make an embedding for this text.")
     if response.status_code >= 400:
-        raise HTTPException(502, "Sarvam embeddings are unavailable right now. Please try again.")
+        raise EmbeddingError(
+            502,
+            "Sarvam embeddings are unavailable right now. Please try again.",
+            retryable=response.status_code >= 500,
+        )
 
     rows = sorted(response.json().get("data") or [], key=lambda item: item.get("index", 0))
     vectors = [row.get("embedding") for row in rows]
@@ -330,7 +330,7 @@ def split_for_translation(text: str, limit: int = TRANSLATE_LIMIT) -> list[str]:
     return chunks
 
 
-def _recording_id_from_reply(content: str | None) -> str | None:
+def _json_reply(content: str | None) -> dict | None:
     if not content:
         return None
     text = content.strip()
@@ -338,58 +338,93 @@ def _recording_id_from_reply(content: str | None) -> str | None:
         text = re.sub(r"^```(?:json)?\s*", "", text)
         text = re.sub(r"\s*```$", "", text)
     try:
-        payload = json.loads(text)
+        payload = json.loads(text, strict=False)
     except json.JSONDecodeError:
         match = re.search(r"\{.*\}", text, re.DOTALL)
         if not match:
             return None
         try:
-            payload = json.loads(match.group(0))
+            payload = json.loads(match.group(0), strict=False)
         except json.JSONDecodeError:
             return None
-    recording_id = payload.get("recording_id") if isinstance(payload, dict) else None
-    if isinstance(recording_id, str) and recording_id.strip():
-        return recording_id.strip()
-    return None
+    return payload if isinstance(payload, dict) else None
 
 
-def choose_recording(question: str, recordings: list[dict]) -> str | None:
-    """Ask Sarvam 105B which saved recording answers the question. Never invent an answer."""
-    if not recordings:
+def _chunk_from_reply(payload: dict | None) -> tuple[str, int] | None:
+    if payload is None:
+        return None
+    recording_id = payload.get("recording_id")
+    chunk_index = payload.get("chunk_index")
+    if not isinstance(recording_id, str) or not recording_id.strip():
+        return None
+    if not isinstance(chunk_index, int) or isinstance(chunk_index, bool):
+        return None
+    return recording_id.strip(), chunk_index
+
+
+def _group_chunks(chunks: list[dict]) -> list[dict]:
+    """List each recording once, with its passages in the order they were told."""
+    groups: dict[str, dict] = {}
+    present = {(item["recording_id"], item["chunk_index"]) for item in chunks}
+    for item in chunks:
+        group = groups.setdefault(
+            item["recording_id"],
+            {
+                "recording_id": item["recording_id"],
+                "title": item.get("title"),
+                "teller_name": item.get("teller_name"),
+                "category": item.get("category"),
+                "passages": [],
+            },
+        )
+        index = item["chunk_index"]
+        passage = {"chunk_index": index}
+        if item.get("context_before") and (item["recording_id"], index - 1) not in present:
+            passage["context_before"] = item["context_before"]
+        passage["text"] = item["text"]
+        if item.get("context_after") and (item["recording_id"], index + 1) not in present:
+            passage["context_after"] = item["context_after"]
+        group["passages"].append(passage)
+    for group in groups.values():
+        group["passages"].sort(key=lambda passage: passage["chunk_index"])
+    return list(groups.values())
+
+
+def choose_chunk(question: str, chunks: list[dict], language_code: str | None = None) -> dict | None:
+    """Ask Sarvam 105B which saved passage answers the question and for a short answer drawn from it."""
+    if not chunks:
         return None
 
-    catalog = []
-    for item in recordings:
-        transcript = (item.get("transcript") or "")[:1500]
-        english = (item.get("english_translation") or "")[:800]
-        catalog.append(
-            {
-                "id": item["id"],
-                "category": item.get("category"),
-                "teller_name": item.get("teller_name"),
-                "transcript": transcript,
-                "english_translation": english,
-            }
-        )
-
+    language = LANGUAGE_NAMES.get(language_code or "", "Konkani")
     messages = [
         {
             "role": "system",
             "content": (
-                "You match a family question to one saved recording. "
-                "Use only the recordings given to you. "
-                "Return JSON only: {\"recording_id\": \"<id>\"} if one recording clearly answers this exact question. "
-                "Return {\"recording_id\": null} if none of them answer it. "
-                "A recording about a different story, festival, ritual, recipe, or memory is not an answer. "
+                "You match a family question to one passage from a saved recording and answer from it. "
+                "Use only the passages given to you. "
+                "Each recording lists its passages in the order they were told. "
+                "context_before and context_after are nearby words that only help you understand text. "
+                "Return JSON only: {\"recording_id\": \"<id>\", \"chunk_index\": <number>, \"answer\": \"<answer>\"} "
+                "if one passage's text clearly answers this exact question. "
+                "If several passages from the same recording answer it, choose the one whose text holds the answer most directly. "
+                f"answer: two to five short sentences in {language} that answer the question directly, "
+                "using only facts stated in the chosen passage. "
+                "Do not add any ingredient, step, amount, time, place, person, reason, or custom. "
+                "State the facts themselves; when the speaker talks about their own life, refer to them by teller_name. "
+                "Do not mention the passage. "
+                "Return {\"recording_id\": null, \"chunk_index\": null, \"answer\": null} if none of them answer it. "
+                "A passage about some other story, festival, ritual, recipe, or memory than the one asked about is not an answer. "
                 "If you are unsure, return null. "
                 "Do not invent a tradition, recipe, or story."
             ),
         },
         {
             "role": "user",
-            "content": json.dumps({"question": question, "recordings": catalog}, ensure_ascii=False),
+            "content": json.dumps({"question": question, "recordings": _group_chunks(chunks)}, ensure_ascii=False),
         },
     ]
+    # No response_format: it turns off Sarvam 105B's reasoning and yields garbled ids.
+    # The reply is parsed and checked against the candidates below.
     try:
         response = get_client().chat.completions_v2(
             model=CHAT_MODEL,
@@ -397,18 +432,25 @@ def choose_recording(question: str, recordings: list[dict]) -> str | None:
             reasoning_effort=CHAT_REASONING_EFFORT,
             temperature=0.2,
             max_tokens=CHAT_MAX_TOKENS,
-            response_format=CHAT_MATCH_SCHEMA,
         )
     except ApiError as error:
         _raise_for_sarvam_error(error, "match this question")
 
     message = response.choices[0].message
-    # Thinking is stored in reasoning_content. Only the visible JSON reply can name a recording.
-    chosen = _recording_id_from_reply(getattr(message, "content", None))
-    allowed = {item["id"] for item in recordings}
+    # Thinking is stored in reasoning_content. Only the visible JSON reply can name a passage.
+    payload = _json_reply(getattr(message, "content", None))
+    chosen = _chunk_from_reply(payload)
+    allowed = {(item["recording_id"], item["chunk_index"]) for item in chunks}
     if chosen in allowed:
-        return chosen
+        return {"recording_id": chosen[0], "chunk_index": chosen[1], "answer": _clean_answer(payload.get("answer"))}
     return None
+
+
+def _clean_answer(answer) -> str | None:
+    if not isinstance(answer, str):
+        return None
+    answer = answer.strip()
+    return answer if 0 < len(answer) <= ANSWER_MAX_CHARS else None
 
 
 def translate_to_english(text: str, source_language_code: str) -> str:

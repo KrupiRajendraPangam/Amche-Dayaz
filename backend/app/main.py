@@ -1,5 +1,8 @@
 """FastAPI application entry point, rate limiting, and API route handlers."""
 
+import asyncio
+import json
+import logging
 import tempfile
 from pathlib import Path
 
@@ -17,7 +20,14 @@ from sqlalchemy.orm import Session, defer
 from app.audio import audio_duration_seconds, check_upload_type, read_limited
 from app.config import get_settings
 from app.db import get_db
-from app.embeddings import backfill_missing_embeddings, candidate_recordings, clear_recording_embedding, store_recording_embedding
+from app.embeddings import (
+    backfill_missing_embeddings,
+    candidate_chunks,
+    clear_recording_embedding,
+    shown_context,
+    store_recording_embedding,
+    with_context,
+)
 from app.languages import APP_LANGUAGES
 from app.live_stt import proxy_live_transcription
 from app.models import Recording, UnansweredQuestion
@@ -34,18 +44,31 @@ from app.recordings import (
     uses_background_transcription,
     validate_metadata,
 )
-from app.sarvam_client import choose_recording, transcribe_short_clip, translate_to_english
+from app.sarvam_client import choose_chunk, transcribe_short_clip, translate_to_english
 
 settings = get_settings()
 settings.recordings_dir.mkdir(parents=True, exist_ok=True)
 
 limiter = Limiter(key_func=get_remote_address)
 
+logger = logging.getLogger("uvicorn.error")
+
+
+def _run_chunk_backfill() -> None:
+    try:
+        backfill_missing_embeddings()
+    except Exception:
+        logger.exception("Chunk backfill failed")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await run_in_threadpool(backfill_audio_from_disk)
-    await run_in_threadpool(backfill_missing_embeddings)
-    yield
+    backfill = asyncio.create_task(asyncio.to_thread(_run_chunk_backfill))
+    try:
+        yield
+    finally:
+        backfill.cancel()
 
 
 app = FastAPI(title="Aamchem Dayaj API", lifespan=lifespan)
@@ -319,34 +342,63 @@ def _save_unanswered(db: Session, question: str, language_code: str | None) -> U
 
 
 def _answer_question(db: Session, question: str, language_code: str | None) -> dict:
-    ready = db.scalars(
-        select(Recording)
-        .options(defer(Recording.audio_data))
-        .where(
-            Recording.transcript_status == "ready",
-            Recording.transcript.is_not(None),
+    nearest = []
+    chosen = None
+    try:
+        nearest = candidate_chunks(db, question)
+        candidates = with_context(db, nearest[: settings.ask_rerank_candidates])
+        picked = choose_chunk(
+            question,
+            [
+                {
+                    "recording_id": chunk.recording_id,
+                    "chunk_index": chunk.chunk_index,
+                    "title": chunk.title,
+                    "teller_name": chunk.teller_name,
+                    "category": chunk.category,
+                    "text": chunk.text,
+                    "context_before": chunk.context_before,
+                    "context_after": chunk.context_after,
+                }
+                for chunk in candidates
+            ],
+            language_code,
         )
-    ).all()
-    candidates = candidate_recordings(db, question, list(ready))
-    chosen_id = choose_recording(
-        question,
-        [
-            {
-                "id": row.id,
-                "category": row.category,
-                "teller_name": row.teller_name,
-                "transcript": " ".join(part for part in (row.title, row.transcript) if part),
-                "english_translation": row.english_translation,
-            }
-            for row in candidates
-        ],
-    )
-    if chosen_id:
-        recording = get_recording_or_404(db, chosen_id)
+        if picked:
+            chosen = next(
+                chunk
+                for chunk in candidates
+                if chunk.recording_id == picked["recording_id"] and chunk.chunk_index == picked["chunk_index"]
+            )
+    finally:
+        logger.info(
+            "ask %s",
+            json.dumps(
+                {
+                    "question": question,
+                    "candidates": [[chunk.id, round(chunk.distance, 4)] for chunk in nearest],
+                    "chosen": chosen.id if chosen else None,
+                },
+                ensure_ascii=False,
+            ),
+        )
+
+    if chosen:
+        recording = get_recording_or_404(db, chosen.recording_id)
+        context_before, context_after = shown_context(chosen)
         return {
             "status": "answered",
             "question": question,
             "recording": recording_to_dict(recording),
+            "refined_answer": picked.get("answer"),
+            "matched_chunk": {
+                "chunk_index": chosen.chunk_index,
+                "text": chosen.text,
+                "context_before": context_before,
+                "context_after": context_after,
+                "char_start": chosen.char_start,
+                "char_end": chosen.char_end,
+            },
         }
 
     saved = _save_unanswered(db, question, language_code)

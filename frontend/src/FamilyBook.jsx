@@ -3,7 +3,7 @@
  * then page-turning transcripts. Long tellings continue on the next page.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { FALLBACK_LAYOUT, measureStoryLayout, paginateText } from './bookPages.js'
+import { FALLBACK_LAYOUT, highlightWords, markHighlight, measureStoryLayout, paginateText } from './bookPages.js'
 
 const SECTIONS = [
   { id: 'ritual', key: 'rituals' },
@@ -77,10 +77,13 @@ function playPageTurnSound() {
   }
 }
 
-function pagesForStory(story, showEnglish, layout) {
+function pagesForStory(story, showEnglish, layout, highlight) {
   const caps = layout || FALLBACK_LAYOUT
   const withEnglish = Boolean(showEnglish && story.english_translation)
-  const pages = paginateText(story.transcript || '', caps, { endsHere: !withEnglish }).map((page) => ({
+  let spoken = paginateText(story.transcript || '', caps, { endsHere: !withEnglish })
+  const range = highlight?.recordingId === story.id ? highlightWords(story.transcript, highlight) : null
+  if (range) spoken = markHighlight(spoken, range)
+  const pages = spoken.map((page) => ({
     type: 'story',
     story,
     text: page.text,
@@ -113,14 +116,14 @@ function prefersReducedMotion() {
   return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
 }
 
-function buildPages(recordings, section, showEnglish, layouts) {
+function buildPages(recordings, section, showEnglish, layouts, highlight) {
   if (!recordings.length) return [{ type: 'cover' }, { type: 'empty' }]
   if (!section) return [{ type: 'cover' }, { type: 'choose' }]
   const sectionStories = recordings.filter((item) => item.category === section)
   if (!sectionStories.length) return [{ type: 'section-empty', category: section }]
   const pages = []
   sectionStories.forEach((story) => {
-    pagesForStory(story, showEnglish, layouts?.[story.id]).forEach((page) => pages.push(page))
+    pagesForStory(story, showEnglish, layouts?.[story.id], highlight).forEach((page) => pages.push(page))
   })
   pages.push({ type: 'section-end', category: section })
   return pages
@@ -145,7 +148,9 @@ export default function FamilyBook({
   languageId = 'en',
   focusRecordingId = '',
   onFocused,
+  focusHighlight = null,
 }) {
+  const [highlight, setHighlight] = useState(focusHighlight)
   const [wide, setWide] = useState(isWideScreen)
   const [section, setSection] = useState('')
   const [page, setPage] = useState(0)
@@ -163,8 +168,8 @@ export default function FamilyBook({
   const layoutKey = useRef('')
 
   const pages = useMemo(
-    () => buildPages(recordings, section, showEnglish, layouts),
-    [recordings, section, showEnglish, layouts],
+    () => buildPages(recordings, section, showEnglish, layouts, highlight),
+    [recordings, section, showEnglish, layouts, highlight],
   )
   const count = pages.length
   const safePage = Math.min(page, Math.max(0, count - 1))
@@ -193,13 +198,18 @@ export default function FamilyBook({
     setShowEnglish(false)
     setEditing(false)
     setConfirmDelete(false)
-  }, [focusRecordingId, recordings])
+    setHighlight(focusHighlight)
+  }, [focusRecordingId, focusHighlight, recordings])
 
   useEffect(() => {
     if (!focusRecordingId || !section) return
-    const index = pages.findIndex(
-      (item) => item.story?.id === focusRecordingId && item.part === 0 && !item.english,
+    const marked = pages.findIndex(
+      (item) => item.story?.id === focusRecordingId && item.lines?.some((line) => line.highlight),
     )
+    const index =
+      marked >= 0
+        ? marked
+        : pages.findIndex((item) => item.story?.id === focusRecordingId && item.part === 0 && !item.english)
     if (index < 0) return
     setPage(wide ? index - (index % 2) : index)
   }, [focusRecordingId, section, pages, wide])
@@ -486,7 +496,15 @@ export default function FamilyBook({
                     className={`story-line${line.startsParagraph ? ' para-start' : ''}`}
                     lang={lang}
                   >
-                    {line.text}
+                    {line.highlight ? (
+                      <>
+                        {line.highlight.before && `${line.highlight.before} `}
+                        <mark className="story-highlight">{line.highlight.marked}</mark>
+                        {line.highlight.after && ` ${line.highlight.after}`}
+                      </>
+                    ) : (
+                      line.text
+                    )}
                   </p>
                 ))}
               </div>
@@ -500,6 +518,7 @@ export default function FamilyBook({
               type="button"
               className="big-button secondary"
               onClick={() => {
+                onFocused?.()
                 const nextEnglish = !showEnglish
                 const nextPages = buildPages(recordings, section, nextEnglish, layouts)
                 setShowEnglish(nextEnglish)

@@ -186,8 +186,10 @@ class FakeChat:
     def __init__(self):
         self.calls = []
         self.recording_id = None
+        self.chunk_index = 0
         self.content = None
         self.error = None
+        self.answer = "A short answer from the passage."
 
     def completions(self, **kwargs):
         return self.completions_v2(**kwargs)
@@ -198,7 +200,13 @@ class FakeChat:
             raise self.error
         content = self.content
         if content is None:
-            content = json.dumps({"recording_id": self.recording_id})
+            content = json.dumps(
+                {
+                    "recording_id": self.recording_id,
+                    "chunk_index": self.chunk_index if self.recording_id else None,
+                    "answer": self.answer if self.recording_id else None,
+                }
+            )
         return SimpleNamespace(
             choices=[
                 SimpleNamespace(

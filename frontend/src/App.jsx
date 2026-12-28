@@ -48,7 +48,7 @@ function applyDocumentLanguage(code) {
 function App() {
   const [recordings, setRecordings] = useState([])
   const [listError, setListError] = useState('')
-  const [screen, setScreen] = useState('home')
+  const [screen, setCurrentScreen] = useState('home')
   const [uiLanguage, setUiLanguage] = useState(readSavedLanguage)
   const [draftLanguage, setDraftLanguage] = useState('')
   const [changingLanguage, setChangingLanguage] = useState(false)
@@ -67,6 +67,15 @@ function App() {
   const [questionsReady, setQuestionsReady] = useState(false)
   const [pendingQuestion, setPendingQuestion] = useState(null)
   const [bookFocusId, setBookFocusId] = useState('')
+  const [bookHighlight, setBookHighlight] = useState(null)
+
+  function setScreen(next) {
+    if (next !== 'book') {
+      setBookFocusId('')
+      setBookHighlight(null)
+    }
+    setCurrentScreen(next)
+  }
   const headerRef = useRef(null)
 
   const [file, setFile] = useState(null)
@@ -614,7 +623,11 @@ function App() {
             t={t}
             languageId={ui.id}
             focusRecordingId={bookFocusId}
-            onFocused={() => setBookFocusId('')}
+            onFocused={() => {
+              setBookFocusId('')
+              setBookHighlight(null)
+            }}
+            focusHighlight={bookHighlight}
             onRecord={() => openRecord()}
             onRetry={(recording) => reprocess(recording, 'retry-transcription')}
             onReprocess={reprocess}
@@ -655,6 +668,9 @@ function App() {
         onOpenBook={() => {
           setChatOpen(false)
           setBookFocusId(answer?.recording?.id || '')
+          setBookHighlight(
+            answer?.matched_chunk ? { ...answer.matched_chunk, recordingId: answer.recording.id } : null,
+          )
           setScreen('book')
         }}
         onRecordAnswer={() => {
