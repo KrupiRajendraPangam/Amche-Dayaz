@@ -1,17 +1,22 @@
 """Create a family book, join with an invite code, and manage its members."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.auth import (
+    LINK_CODE_MINUTES,
     ROLES,
+    SIGN_IN_AGAIN,
     Caller,
     find_family_by_code,
+    hash_link_code,
+    invite_code_expiry,
     new_invite_code,
+    new_link_code,
     new_member_token,
     optional_caller,
     require_editor,
@@ -19,7 +24,7 @@ from app.auth import (
 )
 from app.db import get_db
 from app.limits import limiter
-from app.models import Family, FamilyMember
+from app.models import Family, FamilyMember, MemberDevice
 
 router = APIRouter()
 
@@ -35,6 +40,10 @@ class JoinFamily(BaseModel):
     invite_code: str = Field(min_length=1, max_length=12)
     member_name: str = Field(min_length=1, max_length=120)
     role: str = "listener"
+
+
+class LinkDevice(BaseModel):
+    link_code: str = Field(min_length=1, max_length=20)
 
 
 class RotateCode(BaseModel):
@@ -71,6 +80,17 @@ def _session_dict(family: Family, member: FamilyMember, token: str, invite_code:
     }
 
 
+def _add_device(db: Session, member: FamilyMember) -> str:
+    """Sign one more browser in as this member and return its token."""
+    token, token_hash = new_member_token()
+    db.add(MemberDevice(member_id=member.id, token_hash=token_hash))
+    return token
+
+
+def _device_count(db: Session, member_id: str) -> int:
+    return db.scalar(select(func.count()).select_from(MemberDevice).where(MemberDevice.member_id == member_id)) or 0
+
+
 def _active_members(db: Session, family_id: str) -> list[FamilyMember]:
     return list(
         db.scalars(
@@ -99,12 +119,13 @@ def create_family(request: Request, payload: CreateFamily, db: Session = Depends
     name = _clean_name(payload.name, "Please enter a family name.")
     member_name = _clean_name(payload.member_name, "Please enter your name.")
     code, code_hash = new_invite_code(db)
-    token, token_hash = new_member_token()
-    family = Family(name=name, invite_code_hash=code_hash)
+    family = Family(name=name, invite_code_hash=code_hash, invite_code_expires_at=invite_code_expiry())
     db.add(family)
     db.flush()
-    member = FamilyMember(family_id=family.id, name=member_name, role="editor", token_hash=token_hash)
+    member = FamilyMember(family_id=family.id, name=member_name, role="editor")
     db.add(member)
+    db.flush()
+    token = _add_device(db, member)
     db.commit()
     db.refresh(family)
     db.refresh(member)
@@ -136,17 +157,42 @@ def join_family(
             raise HTTPException(403, "Only an editor of this family can add another editor.")
         role = "editor"
 
-    token, token_hash = new_member_token()
-    member = FamilyMember(family_id=family.id, name=member_name, role=role, token_hash=token_hash)
+    member = FamilyMember(family_id=family.id, name=member_name, role=role)
     db.add(member)
+    db.flush()
+    token = _add_device(db, member)
     new_code = None
     if not members:
         # The code just used stops working, so the new editor needs its replacement to share.
         new_code, family.invite_code_hash = new_invite_code(db)
-        family.invite_code_expires_at = None
+        family.invite_code_expires_at = invite_code_expiry()
     db.commit()
     db.refresh(member)
     return _session_dict(family, member, token, new_code)
+
+
+@router.post("/api/families/link")
+@limiter.limit("10/minute")
+def link_device(request: Request, payload: LinkDevice, db: Session = Depends(get_db)):
+    """Sign this browser in as the member who made the link code."""
+    # The lock makes a second request with the same code wait, then find the code already cleared.
+    member = db.scalar(
+        select(FamilyMember)
+        .where(
+            FamilyMember.link_code_hash == hash_link_code(payload.link_code),
+            FamilyMember.link_code_expires_at > datetime.now(timezone.utc),
+            FamilyMember.revoked_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if member is None:
+        raise HTTPException(404, CODE_FAILED)
+    member.link_code_hash = None
+    member.link_code_expires_at = None
+    token = _add_device(db, member)
+    db.commit()
+    db.refresh(member)
+    return _session_dict(db.get(Family, member.family_id), member, token, None)
 
 
 @router.get("/api/family")
@@ -157,6 +203,7 @@ def read_family(caller: Caller = Depends(require_family), db: Session = Depends(
         "family": {"id": caller.family.id, "name": caller.family.name},
         "members": [_member_dict(member) for member in members],
         "me": _member_dict(me),
+        "device_count": _device_count(db, caller.member.id),
         "invite_code_expires_at": (
             caller.family.invite_code_expires_at.isoformat() if caller.family.invite_code_expires_at else None
         ),
@@ -183,7 +230,7 @@ def rotate_invite_code(
 ):
     family = db.get(Family, caller.family.id)
     code, family.invite_code_hash = new_invite_code(db)
-    family.invite_code_expires_at = payload.invite_code_expires_at if payload else None
+    family.invite_code_expires_at = payload.invite_code_expires_at or invite_code_expiry()
     db.commit()
     return {
         "invite_code": code,
@@ -201,20 +248,52 @@ def _locked_member(db: Session, caller: Caller, member_id: str) -> FamilyMember:
     return member
 
 
-@router.delete("/api/family/me")
-def leave_family(caller: Caller = Depends(require_family), db: Session = Depends(get_db)):
-    member = _locked_member(db, caller, caller.member.id)
-    # The role may have changed while this request waited for the lock.
-    db.refresh(member)
-    if (
-        member.role == "editor"
-        and _editor_count(db, caller.family.id) <= 1
-        and len(_active_members(db, caller.family.id)) > 1
-    ):
-        raise HTTPException(400, "The family book needs at least one editor.")
-    member.revoked_at = datetime.now(timezone.utc)
+def _locked_me(db: Session, caller: Caller) -> FamilyMember:
+    """Lock the caller's member row, and check this device was not signed out while waiting."""
+    member = db.scalar(
+        select(FamilyMember)
+        .where(FamilyMember.id == caller.member.id, FamilyMember.revoked_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    device = db.scalar(select(MemberDevice.id).where(MemberDevice.id == caller.device_id))
+    if member is None or device is None:
+        raise HTTPException(401, SIGN_IN_AGAIN)
+    return member
+
+
+@router.post("/api/family/me/link-code")
+@limiter.limit("10/minute")
+def make_link_code(request: Request, caller: Caller = Depends(require_family), db: Session = Depends(get_db)):
+    """Make a one-time code that signs another device in as the caller. It replaces any earlier code."""
+    member = _locked_me(db, caller)
+    code, member.link_code_hash = new_link_code(db)
+    member.link_code_expires_at = datetime.now(timezone.utc) + timedelta(minutes=LINK_CODE_MINUTES)
     db.commit()
-    return {"status": "left"}
+    return {"link_code": code, "link_code_expires_at": member.link_code_expires_at.isoformat()}
+
+
+@router.delete("/api/family/me/device")
+def sign_out_this_device(caller: Caller = Depends(require_family), db: Session = Depends(get_db)):
+    _locked_me(db, caller)
+    if _device_count(db, caller.member.id) <= 1:
+        raise HTTPException(400, "This is your only device.")
+    db.execute(delete(MemberDevice).where(MemberDevice.id == caller.device_id))
+    db.commit()
+    return {"status": "signed_out"}
+
+
+@router.delete("/api/family/me/other-devices")
+def sign_out_other_devices(caller: Caller = Depends(require_family), db: Session = Depends(get_db)):
+    member = _locked_me(db, caller)
+    db.execute(
+        delete(MemberDevice).where(MemberDevice.member_id == member.id, MemberDevice.id != caller.device_id)
+    )
+    # A code made on a lost phone must not bring that phone back.
+    member.link_code_hash = None
+    member.link_code_expires_at = None
+    db.commit()
+    return {"status": "signed_out"}
 
 
 @router.patch("/api/family/members/{member_id}")
@@ -252,7 +331,7 @@ def remove_member(
 ):
     member = _locked_member(db, caller, member_id)
     if member.id == caller.member.id:
-        raise HTTPException(400, "You cannot remove yourself. Use Leave instead.")
+        raise HTTPException(400, "You cannot remove yourself.")
     if member.role == "editor" and _editor_count(db, caller.family.id) <= 1:
         raise HTTPException(400, "The family book needs at least one editor.")
     member.revoked_at = datetime.now(timezone.utc)

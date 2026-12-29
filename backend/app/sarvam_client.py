@@ -1,5 +1,6 @@
 """Sarvam AI SDK wrapper for speech-to-text, Dictate, translation, and error mapping."""
 
+import base64
 import json
 import re
 import tempfile
@@ -11,8 +12,9 @@ from fastapi import HTTPException
 from sarvamai import SarvamAI
 from sarvamai.core.api_error import ApiError
 
+from app.audio import join_wav_bytes
 from app.config import get_settings
-from app.languages import APP_LANGUAGES, LANGUAGE_NAMES, dictate_language_code
+from app.languages import APP_LANGUAGES, LANGUAGE_NAMES, VOICE_CLONE_LANGUAGES, dictate_language_code
 
 STT_MODEL = "saaras:v4"
 TRANSLATE_MODEL = "sarvam-translate:v1"
@@ -29,6 +31,9 @@ STT_LANGUAGES = APP_LANGUAGES
 TRANSLATE_LANGUAGES = APP_LANGUAGES - {"en-IN"}
 # sarvam-translate:v1 accepts at most 2,000 characters per request.
 TRANSLATE_LIMIT = 2000
+# Voice cloning rejects text longer than 1,000 characters.
+CLONE_TEXT_LIMIT = 1000
+VOICE_CHAT_MARKER = "speaking from a recording they made"
 # Dictate clip: 30 seconds and 10,000,000 bytes. Longer files use a job, up to 1 hour.
 DICTATE_CLIP_SECONDS = 30
 DICTATE_CLIP_BYTES = 10_000_000
@@ -451,6 +456,129 @@ def _clean_answer(answer) -> str | None:
         return None
     answer = answer.strip()
     return answer if 0 < len(answer) <= ANSWER_MAX_CHARS else None
+
+
+def create_cloned_voice(
+    audio_bytes: bytes,
+    filename: str,
+    content_type: str,
+    name: str,
+    language_code: str,
+) -> str:
+    """Create a cloned voice from a short reference clip and return its voice_id."""
+    if language_code not in VOICE_CLONE_LANGUAGES:
+        raise HTTPException(400, "Voice conversation is not available for this language yet.")
+    display_name = " ".join(name.split())[:100] or "Family voice"
+    try:
+        response = get_client().voice_cloning.create_voice(
+            file=(filename, audio_bytes, content_type),
+            name=display_name,
+            language=language_code,
+        )
+    except ApiError as error:
+        _raise_for_sarvam_error(error, "create this voice")
+    voice_id = getattr(getattr(response, "data", None), "voice_id", None) or getattr(response, "voice_id", None)
+    if not voice_id:
+        raise HTTPException(502, "Sarvam finished creating the voice but returned no voice id.")
+    return voice_id
+
+
+def clone_speech(voice_id: str, text: str, language_code: str) -> tuple[bytes, str]:
+    """Speak text in a cloned voice. Longer text is split, then the WAV pieces are joined."""
+    if language_code not in VOICE_CLONE_LANGUAGES:
+        raise HTTPException(400, "Voice conversation is not available for this language yet.")
+    pieces = split_for_translation(text, CLONE_TEXT_LIMIT)
+    if not pieces:
+        raise HTTPException(400, "There is nothing to speak.")
+    audio_parts: list[bytes] = []
+    for piece in pieces:
+        try:
+            response = get_client().voice_cloning.convert(
+                voice_id=voice_id,
+                text=piece,
+                language_code=language_code,
+                output_audio_codec="wav",
+            )
+        except ApiError as error:
+            _raise_for_sarvam_error(error, "speak this reply")
+        encoded = getattr(response, "audio_b64", None) or getattr(response, "audio", None)
+        if not encoded:
+            raise HTTPException(502, "Sarvam returned no audio for this reply.")
+        try:
+            audio_parts.append(base64.b64decode(encoded))
+        except (ValueError, TypeError) as error:
+            raise HTTPException(502, "Sarvam returned audio the voice could not read.") from error
+    return join_wav_bytes(audio_parts), "audio/wav"
+
+
+def voice_chat_prompt(
+    speaker_name: str,
+    member_name: str,
+    relation: str | None,
+) -> str:
+    """Persona for a natural cloned-voice conversation. The relation lines are omitted when unknown."""
+    if relation:
+        relation_lines = (
+            f"You are their {relation}. "
+            f"Speak the way a {relation} speaks to {member_name}: warm, short, and natural. "
+        )
+    else:
+        relation_lines = "Speak warmly and plainly, in the first person. "
+    return (
+        f"You are the voice of {speaker_name}, {VOICE_CHAT_MARKER}. "
+        "The recording was used only to clone this voice. "
+        f"You are talking to {member_name}. "
+        f"{relation_lines}"
+        "Converse naturally. Greet them, answer what they just said, and follow the last messages. "
+        "Do not refuse ordinary talk. "
+        "Reply in the same language as the latest message, one to three short sentences, like a voice note. "
+        f"Use {member_name}'s name naturally, not in every reply. "
+        "Do not call yourself an AI assistant, and do not claim to be alive or to have new experiences. "
+        "Do not present an invented family story as something from the recording. "
+        "Return JSON only: {\"reply\": \"<reply>\"}."
+    )
+
+
+def reply_in_voice(
+    question: str,
+    history: list[dict],
+    speaker_name: str,
+    member_name: str,
+    relation: str | None = None,
+) -> dict:
+    """Ask Sarvam 105B for a short conversational reply in the cloned voice."""
+    messages = [
+        {
+            "role": "system",
+            "content": voice_chat_prompt(speaker_name, member_name, relation),
+        },
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "question": question,
+                    "history": history,
+                },
+                ensure_ascii=False,
+            ),
+        },
+    ]
+    try:
+        response = get_client().chat.completions_v2(
+            model=CHAT_MODEL,
+            messages=messages,
+            reasoning_effort=CHAT_REASONING_EFFORT,
+            temperature=0.6,
+            max_tokens=CHAT_MAX_TOKENS,
+        )
+    except ApiError as error:
+        _raise_for_sarvam_error(error, "answer this question")
+
+    payload = _json_reply(getattr(response.choices[0].message, "content", None))
+    reply = payload.get("reply") if isinstance(payload, dict) else None
+    if not isinstance(reply, str) or not reply.strip():
+        raise HTTPException(502, "Sarvam returned an empty reply.")
+    return {"reply": reply.strip()}
 
 
 def translate_to_english(text: str, source_language_code: str) -> str:

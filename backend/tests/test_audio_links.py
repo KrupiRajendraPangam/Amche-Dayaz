@@ -77,11 +77,16 @@ def test_link_works_only_for_its_own_recording(saved, fake_client):
     assert _without_token(f"{second['audio_url']}?t={signed}").status_code == 401
 
 
-def test_link_stops_working_when_the_member_leaves(saved):
+def test_link_stops_working_when_the_member_is_removed(saved):
     url = _link(saved["id"])
     assert _without_token(url).status_code == 200
 
-    assert client.delete("/api/family/me").status_code == 200
+    other = client.post(
+        "/api/families/join",
+        json={"invite_code": client.invite_code, "member_name": "Pai", "role": "editor"},
+    ).json()
+    client.headers["X-Family-Token"] = other["token"]
+    assert client.delete(f"/api/family/members/{client.member_id}").status_code == 200
     assert _without_token(url).status_code == 401
 
 

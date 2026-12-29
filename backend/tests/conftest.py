@@ -45,7 +45,7 @@ from app import sarvam_client  # noqa: E402
 from app.db import SessionLocal  # noqa: E402
 from app.limits import limiter  # noqa: E402
 from app.main import settings  # noqa: E402
-from app.models import Family, FamilyMember, Recording, UnansweredQuestion  # noqa: E402
+from app.models import Family, FamilyMember, Recording, UnansweredQuestion, VoiceProfile  # noqa: E402
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -191,6 +191,9 @@ class FakeChat:
         self.content = None
         self.error = None
         self.answer = "A short answer from the passage."
+        self.voice_reply = "I remember that."
+        self.voice_chunk_index = 0
+        self.voice_content = None
 
     def completions(self, **kwargs):
         return self.completions_v2(**kwargs)
@@ -199,15 +202,27 @@ class FakeChat:
         self.calls.append(kwargs)
         if self.error is not None:
             raise self.error
-        content = self.content
-        if content is None:
-            content = json.dumps(
-                {
-                    "recording_id": self.recording_id,
-                    "chunk_index": self.chunk_index if self.recording_id else None,
-                    "answer": self.answer if self.recording_id else None,
-                }
-            )
+        system = ""
+        messages = kwargs.get("messages") or []
+        if messages:
+            system = str(messages[0].get("content") or "")
+        if "speaking from a recording they made" in system:
+            content = self.voice_content
+            if content is None:
+                content = json.dumps(
+                    {"reply": self.voice_reply, "chunk_index": self.voice_chunk_index},
+                    ensure_ascii=False,
+                )
+        else:
+            content = self.content
+            if content is None:
+                content = json.dumps(
+                    {
+                        "recording_id": self.recording_id,
+                        "chunk_index": self.chunk_index if self.recording_id else None,
+                        "answer": self.answer if self.recording_id else None,
+                    }
+                )
         return SimpleNamespace(
             choices=[
                 SimpleNamespace(
@@ -217,6 +232,35 @@ class FakeChat:
         )
 
 
+class FakeVoiceCloning:
+    """Records voice create and convert calls and returns canned audio."""
+
+    def __init__(self):
+        self.create_calls = []
+        self.convert_calls = []
+        self.next_voice = 1
+        self.create_error = None
+        self.convert_error = None
+
+    def create_voice(self, **kwargs):
+        self.create_calls.append(kwargs)
+        if self.create_error is not None:
+            raise self.create_error
+        voice_id = f"svc-voice-{self.next_voice}"
+        self.next_voice += 1
+        return SimpleNamespace(data=SimpleNamespace(voice_id=voice_id, status="saved"))
+
+    def convert(self, **kwargs):
+        self.convert_calls.append(kwargs)
+        if self.convert_error is not None:
+            raise self.convert_error
+        from tests.audio_samples import wav_bytes
+        import base64
+
+        encoded = base64.b64encode(wav_bytes(0.4)).decode("ascii")
+        return SimpleNamespace(audio_b64=encoded, audio=encoded, request_id="voice-1")
+
+
 class FakeSarvamClient:
     def __init__(self):
         self.speech_to_text = FakeSpeechToText()
@@ -224,6 +268,7 @@ class FakeSarvamClient:
         self.speech_to_text_job = FakeSpeechToTextJob()
         self.dictate = FakeDictate()
         self.chat = FakeChat()
+        self.voice_cloning = FakeVoiceCloning()
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -251,6 +296,7 @@ def clean_saved_recordings():
     with SessionLocal() as db:
         db.query(UnansweredQuestion).delete()
         db.query(Recording).delete()
+        db.query(VoiceProfile).delete()
         db.query(FamilyMember).delete()
         db.query(Family).delete()
         db.commit()

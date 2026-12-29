@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import select
@@ -21,6 +21,7 @@ from app.auth import Caller, require_audio_access, require_editor, require_famil
 from app.config import get_settings
 from app.db import get_db
 from app.families import router as families_router
+from app.voice import router as voice_router
 from app.limits import limiter
 from app.embeddings import (
     backfill_missing_embeddings,
@@ -75,6 +76,7 @@ app = FastAPI(title="Aamchem Dayaj API", lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.include_router(families_router)
+app.include_router(voice_router)
 
 STAGE1_LANGUAGES = APP_LANGUAGES
 LANGUAGE_ERROR = "Please choose a language from the list."
@@ -539,3 +541,27 @@ def delete_recording(
     db.delete(recording)
     db.commit()
     return {"status": "deleted", "id": recording_id}
+
+
+def frontend_file(static_dir: Path, full_path: str) -> Path:
+    """Return a built frontend file, or index.html for an app screen."""
+    static_root = static_dir.resolve()
+    requested = (static_root / full_path).resolve()
+    if requested.is_file() and requested.is_relative_to(static_root):
+        return requested
+    if Path(full_path).name and "." in Path(full_path).name:
+        raise HTTPException(404, "Not found")
+    index = static_root / "index.html"
+    if not index.is_file():
+        raise HTTPException(404, "Not found")
+    return index
+
+
+if settings.static_dir is not None:
+    _static_dir = settings.static_dir
+
+    @app.get("/{full_path:path}")
+    def serve_frontend(full_path: str):
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(404, "Not found")
+        return FileResponse(frontend_file(_static_dir, full_path))

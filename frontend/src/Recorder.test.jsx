@@ -43,7 +43,11 @@ beforeEach(() => {
         queueMicrotask(() => this.onopen?.())
       }
       send() {}
+      addEventListener(type, listener) {
+        if (type === 'close') this.onclose = listener
+      }
       close() {
+        this.readyState = 3
         this.onclose?.()
       }
     },
@@ -98,6 +102,49 @@ describe('recorder controls', () => {
     expect(await screen.findByRole('button', { name: /record again/i })).toBeTruthy()
     expect(screen.getByRole('button', { name: /discard/i })).toBeTruthy()
     await waitFor(() => expect(onRecorded).toHaveBeenCalled())
+  })
+
+  it('asks for a tick to send or a cross to speak again', async () => {
+    const onKeep = vi.fn()
+    render(
+      <Recorder
+        language="en-IN"
+        confirmReview
+        onRecorded={vi.fn()}
+        onCleared={vi.fn()}
+        onKeep={onKeep}
+        startLabel="Start speaking"
+      />,
+    )
+
+    expect(screen.getByText('Press Start speaking, then talk. Press Stop when you finish.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /start speaking/i }))
+    expect(await screen.findByText('You are speaking. Press Stop when you finish.')).toBeTruthy()
+    expect(screen.queryByText(/live transcript preview/i)).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: /^stop$/i }))
+    expect(await screen.findByText(/press the tick to send it, or the cross to speak again/i)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /this recording is good/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /discard/i })).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(onKeep).toHaveBeenCalled()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Speak again' }))
+    expect(await screen.findByRole('button', { name: /^stop$/i })).toBeTruthy()
+  })
+
+  it('shows a microphone error in a popup', async () => {
+    navigator.mediaDevices.getUserMedia = vi.fn(async () => {
+      throw new Error('blocked')
+    })
+    render(<Recorder language="en-IN" onRecorded={vi.fn()} onCleared={vi.fn()} />)
+
+    await userEvent.click(screen.getByRole('button', { name: /record with microphone/i }))
+    expect(await screen.findByRole('alertdialog')).toBeTruthy()
+    expect(screen.getByText(/microphone access was blocked/i)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'OK' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('clears the take when discard is pressed', async () => {

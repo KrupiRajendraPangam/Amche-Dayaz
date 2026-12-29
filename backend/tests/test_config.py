@@ -46,6 +46,29 @@ def test_defaults_match_the_plan(monkeypatch):
     assert settings.ask_chunks_per_recording == 2
 
 
+@pytest.mark.parametrize(
+    ("incoming", "expected"),
+    [
+        (
+            "postgresql://aamchem:secret@dpg-example:5432/aamchem",
+            "postgresql+psycopg://aamchem:secret@dpg-example:5432/aamchem",
+        ),
+        (
+            "postgres://aamchem:secret@dpg-example:5432/aamchem",
+            "postgresql+psycopg://aamchem:secret@dpg-example:5432/aamchem",
+        ),
+        (
+            "postgresql+psycopg://aamchem:aamchem@localhost:5432/aamchem",
+            "postgresql+psycopg://aamchem:aamchem@localhost:5432/aamchem",
+        ),
+    ],
+)
+def test_database_url_uses_the_psycopg_driver(monkeypatch, incoming, expected):
+    monkeypatch.setenv("DATABASE_URL", incoming)
+    settings = Settings(_env_file=None)
+    assert settings.database_url == expected
+
+
 def test_environment_variables_override_defaults(monkeypatch, tmp_path):
     monkeypatch.setenv("MAX_UPLOAD_MB", "5")
     monkeypatch.setenv("RECORDINGS_DIR", str(tmp_path / "audio"))

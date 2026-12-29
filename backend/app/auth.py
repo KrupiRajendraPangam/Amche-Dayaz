@@ -5,7 +5,7 @@ import hmac
 import secrets
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, Header, HTTPException
 from sqlalchemy import select
@@ -13,11 +13,15 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import SessionLocal, get_db
-from app.models import Family, FamilyMember
+from app.models import Family, FamilyMember, MemberDevice
 
 # No 0/O or 1/I, so a shared code is easy to read aloud.
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_LENGTH = 6
+INVITE_CODE_DAYS = 7
+# Longer than an invite code, because it signs in as an existing person.
+LINK_CODE_LENGTH = 8
+LINK_CODE_MINUTES = 10
 ROLES = {"editor", "listener"}
 # Longer than the longest recording (2 hours), because the player keeps asking for parts of the file.
 AUDIO_LINK_SECONDS = 3 * 60 * 60
@@ -30,11 +34,18 @@ EDITOR_ONLY = "Only an editor can do that."
 class Caller:
     family: Family
     member: FamilyMember
+    # Empty when the caller used a signed audio link instead of a family token.
+    device_id: str | None = None
 
 
 def hash_invite_code(code: str) -> str:
     pepper = get_settings().invite_code_pepper.encode()
     return hmac.new(pepper, code.strip().upper().encode(), hashlib.sha256).hexdigest()
+
+
+def hash_link_code(code: str) -> str:
+    pepper = get_settings().invite_code_pepper.encode()
+    return hmac.new(pepper, f"link:{code.strip().upper()}".encode(), hashlib.sha256).hexdigest()
 
 
 def hash_token(token: str) -> str:
@@ -50,6 +61,20 @@ def new_invite_code(db: Session) -> tuple[str, str]:
         if taken is None:
             return code, digest
     raise HTTPException(503, "Could not make an invite code. Please try again.")
+
+
+def invite_code_expiry() -> datetime:
+    return datetime.now(timezone.utc) + timedelta(days=INVITE_CODE_DAYS)
+
+
+def new_link_code(db: Session) -> tuple[str, str]:
+    """Return a fresh link code and its hash. The code itself is never stored."""
+    for _ in range(20):
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(LINK_CODE_LENGTH))
+        digest = hash_link_code(code)
+        if db.scalar(select(FamilyMember.id).where(FamilyMember.link_code_hash == digest)) is None:
+            return code, digest
+    raise HTTPException(503, "Could not make a link code. Please try again.")
 
 
 def new_member_token() -> tuple[str, str]:
@@ -76,18 +101,18 @@ def find_family_by_code(db: Session, invite_code: str) -> Family | None:
 def caller_from_token(db: Session, token: str | None) -> Caller | None:
     if not token:
         return None
-    member = db.scalar(
-        select(FamilyMember).where(
-            FamilyMember.token_hash == hash_token(token),
-            FamilyMember.revoked_at.is_(None),
-        )
-    )
-    if member is None:
+    found = db.execute(
+        select(FamilyMember, MemberDevice.id)
+        .join(MemberDevice, MemberDevice.member_id == FamilyMember.id)
+        .where(MemberDevice.token_hash == hash_token(token), FamilyMember.revoked_at.is_(None))
+    ).one_or_none()
+    if found is None:
         return None
+    member, device_id = found
     family = db.get(Family, member.family_id)
     if family is None:
         return None
-    return Caller(family, member)
+    return Caller(family, member, device_id)
 
 
 def require_family(

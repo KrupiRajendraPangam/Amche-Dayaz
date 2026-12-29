@@ -102,6 +102,50 @@ def convert_to_pcm16k(path: Path) -> bytes:
     return decoded.stdout
 
 
+def reference_wav_bytes(path: Path, seconds: float) -> bytes:
+    """Keep the first seconds of a clip as 16 kHz mono WAV for voice cloning."""
+    converted = subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-i", str(path),
+            "-t", str(seconds),
+            "-ac", "1", "-ar", "16000",
+            "-f", "wav", "-",
+        ],
+        capture_output=True, timeout=180,
+    )
+    if converted.returncode != 0 or not converted.stdout:
+        raise HTTPException(400, "Could not prepare this recording for the voice.")
+    return converted.stdout
+
+
+def join_wav_bytes(pieces: list[bytes]) -> bytes:
+    """Join WAV clips into one WAV, in order."""
+    if not pieces:
+        raise HTTPException(502, "Sarvam returned no audio for this reply.")
+    if len(pieces) == 1:
+        return pieces[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        listing = []
+        for index, piece in enumerate(pieces):
+            part = folder / f"part-{index:03d}.wav"
+            part.write_bytes(piece)
+            listing.append(f"file '{part.as_posix()}'")
+        list_path = folder / "parts.txt"
+        list_path.write_text("\n".join(listing), encoding="utf-8")
+        joined = folder / "joined.wav"
+        result = subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-f", "concat", "-safe", "0",
+                "-i", str(list_path), "-c", "copy", str(joined),
+            ],
+            capture_output=True, timeout=180,
+        )
+        if result.returncode != 0 or not joined.is_file():
+            raise HTTPException(502, "Could not join the spoken reply.")
+        return joined.read_bytes()
+
+
 def split_audio_for_rest(path: Path, chunk_seconds: float = 29.0) -> list[bytes]:
     """Cut a long upload into WAV pieces that each fit the 30-second REST limit."""
     with tempfile.TemporaryDirectory() as tmp:

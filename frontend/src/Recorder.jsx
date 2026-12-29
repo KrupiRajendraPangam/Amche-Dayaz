@@ -3,9 +3,10 @@
  * Chrome and Android usually produce WebM; Safari and iPhone usually produce MP4.
  */
 import { useEffect, useRef, useState } from 'react'
-import { IconClose, IconMic, IconStop } from './icons.jsx'
+import { IconCheck, IconClose, IconMic, IconStop } from './icons.jsx'
 import { createLiveTranscriptSession } from './liveTranscript.js'
 import { translate } from './i18n.js'
+import NoticeDialog from './NoticeDialog.jsx'
 
 const english = (key, vars) => translate('en', key, vars)
 
@@ -30,6 +31,8 @@ export default function Recorder({
   onStopped,
   onKeep,
   startLabel,
+  maxSeconds,
+  confirmReview = false,
   t = english,
 }) {
   const micLabel = startLabel || t('recordMic')
@@ -134,7 +137,13 @@ export default function Recorder({
       recorder.start()
       setSeconds(0)
       setPhase('recording')
-      timerRef.current = setInterval(() => setSeconds((value) => value + 1), 1000)
+      timerRef.current = setInterval(() => {
+        setSeconds((value) => {
+          const next = value + 1
+          if (maxSeconds && next >= maxSeconds) queueMicrotask(() => stop())
+          return next
+        })
+      }, 1000)
 
       try {
         const session = createLiveTranscriptSession({
@@ -188,6 +197,11 @@ export default function Recorder({
     onCleared?.()
   }
 
+  function speakAgain() {
+    discard()
+    start()
+  }
+
   const liveText = [...finalLines, partial].filter(Boolean).join(' ')
 
   return (
@@ -199,12 +213,15 @@ export default function Recorder({
         </button>
       )}
 
+      {phase === 'idle' && confirmReview && <p className="hint">{t('voiceSpeakHint')}</p>}
+
       {phase === 'recording' && (
         <div className="recorder-live">
           <p className="recording-status" role="status">
             <span className="pulse" aria-hidden="true" />
             {t('recordingSeconds', { seconds })}
           </p>
+          {confirmReview && <p className="hint">{t('voiceStopHint')}</p>}
           <div className="button-row">
             <button type="button" className="big-button recording" onClick={stop}>
               <IconStop />
@@ -225,25 +242,53 @@ export default function Recorder({
               {t('cannotPlay')}
             </audio>
           )}
-          <div className={onKeep ? 'stack-actions' : 'button-row'}>
-            {onKeep && (
-              <button type="button" className="big-button" onClick={onKeep} disabled={disabled}>
-                {t('recordingGood')}
+          {confirmReview ? (
+            <>
+              <p className="hint">{t('voiceReviewHint')}</p>
+              <div className="voice-review-actions">
+                <button
+                  type="button"
+                  className="voice-review-button send"
+                  onClick={onKeep}
+                  disabled={disabled || !onKeep}
+                  aria-label={t('voiceSendTick')}
+                >
+                  <IconCheck />
+                  <span>{t('voiceSendTick')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="voice-review-button again"
+                  onClick={speakAgain}
+                  disabled={disabled}
+                  aria-label={t('voiceSpeakAgain')}
+                >
+                  <IconClose />
+                  <span>{t('voiceSpeakAgain')}</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className={onKeep ? 'stack-actions' : 'button-row'}>
+              {onKeep && (
+                <button type="button" className="big-button" onClick={onKeep} disabled={disabled}>
+                  {t('recordingGood')}
+                </button>
+              )}
+              <button type="button" className="big-button" onClick={start} disabled={disabled}>
+                <IconMic />
+                {t('recordAgain')}
               </button>
-            )}
-            <button type="button" className="big-button" onClick={start} disabled={disabled}>
-              <IconMic />
-              {t('recordAgain')}
-            </button>
-            <button type="button" className="big-button secondary" onClick={discard} disabled={disabled}>
-              <IconClose />
-              {t('discard')}
-            </button>
-          </div>
+              <button type="button" className="big-button secondary" onClick={discard} disabled={disabled}>
+                <IconClose />
+                {t('discard')}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {(phase === 'recording' || liveText) && (
+      {!confirmReview && (phase === 'recording' || liveText) && (
         <div className="live-transcript" aria-live="polite">
           <p className="live-label">{t('livePreview')}</p>
           <p className="live-text">{liveText || liveNote || t('listening')}</p>
@@ -251,11 +296,12 @@ export default function Recorder({
         </div>
       )}
 
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
+      <NoticeDialog
+        title={t('errorTitle')}
+        message={error}
+        closeLabel={t('noticeClose')}
+        onClose={() => setError('')}
+      />
     </div>
   )
 }

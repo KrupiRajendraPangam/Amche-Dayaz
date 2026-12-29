@@ -8,7 +8,8 @@ import FamilyBook from './FamilyBook.jsx'
 import Landing from './Landing.jsx'
 import AskChat from './AskChat.jsx'
 import FamilySettings from './FamilySettings.jsx'
-import { CreateFamily, HowToStart, JoinFamily } from './Onboarding.jsx'
+import Voice from './Voice.jsx'
+import { CreateFamily, HowToStart, JoinFamily, LinkDevice } from './Onboarding.jsx'
 import { IconHelp, IconLanguage, IconSave, IconSettings, IconUpload } from './icons.jsx'
 import {
   apiFetch,
@@ -33,6 +34,7 @@ const NAV = [
   ['book', 'book'],
   ['record', 'record'],
   ['questions', 'questions'],
+  ['voice', 'voice'],
 ]
 
 function languageLabel(code) {
@@ -52,6 +54,20 @@ function applyDocumentLanguage(code) {
   const language = languageByCode(code)
   document.documentElement.lang = language.id
   document.documentElement.dir = ['ur', 'ks', 'sd'].includes(language.id) ? 'rtl' : 'ltr'
+}
+
+/** The part of a screen the browser Back button should return to. Help page changes stay on the same step. */
+function historyPlace(view) {
+  return [view.screen, view.helpFromHome, view.onboarding, view.changingLanguage].join('|')
+}
+
+function sameHistoryView(left, right) {
+  return (
+    left &&
+    right &&
+    historyPlace(left) === historyPlace(right) &&
+    left.helpStartPage === right.helpStartPage
+  )
 }
 
 function App() {
@@ -82,6 +98,7 @@ function App() {
   const [helpFromHome, setHelpFromHome] = useState(false)
   const [helpStartPage, setHelpStartPage] = useState(0)
   const canEdit = family?.role === 'editor'
+  const historyView = { screen, helpFromHome, onboarding, helpStartPage, changingLanguage }
 
   function setScreen(next) {
     if (next !== 'book') {
@@ -340,6 +357,36 @@ function App() {
   }, [uiLanguage])
 
   useEffect(() => {
+    function showHistoryView(event) {
+      const view = event.state
+      if (!view?.aamcheView) return
+      setCurrentScreen(view.screen || 'home')
+      setHelpFromHome(Boolean(view.helpFromHome))
+      setOnboarding(view.onboarding || 'help')
+      setHelpStartPage(view.helpStartPage || 0)
+      setChangingLanguage(Boolean(view.changingLanguage))
+      if (view.changingLanguage) setDraftLanguage('')
+      setBookFocusId('')
+      setBookHighlight(null)
+    }
+    window.addEventListener('popstate', showHistoryView)
+    return () => window.removeEventListener('popstate', showHistoryView)
+  }, [])
+
+  useEffect(() => {
+    const view = { ...historyView, aamcheView: true }
+    const current = window.history.state
+    if (sameHistoryView(current, view)) return
+    // The first screen replaces the empty entry. Later screen changes add one, so Back can return.
+    // Turning a help page only updates the current entry.
+    if (!current?.aamcheView || historyPlace(current) === historyPlace(view)) {
+      window.history.replaceState(view, '')
+      return
+    }
+    window.history.pushState(view, '')
+  }, [screen, helpFromHome, onboarding, helpStartPage, changingLanguage])
+
+  useEffect(() => {
     onUnauthorized(() => {
       setFamily(null)
       setOnboarding('help')
@@ -384,8 +431,9 @@ function App() {
     setScreen('home')
   }
 
-  async function leaveFamily() {
-    const response = await apiFetch('/api/family/me', { method: 'DELETE' })
+  /** Tell the server first, then forget the session here and go back to the help page. */
+  async function endSession(url) {
+    const response = await apiFetch(url, { method: 'DELETE' })
     // A rejected token has already cleared the session in apiFetch.
     if (response.status === 401) return
     if (!response.ok) throw new Error(await readError(response))
@@ -458,10 +506,7 @@ function App() {
               t={t}
               languageId={ui.id}
               onCreated={enterFamily}
-              onBack={() => {
-                setHelpStartPage(4)
-                setOnboarding('help')
-              }}
+              onBack={() => window.history.back()}
             />
           )}
           {onboarding === 'join' && !helpFromHome && (
@@ -469,17 +514,23 @@ function App() {
               t={t}
               languageId={ui.id}
               onJoined={enterFamily}
-              onBack={() => {
-                setHelpStartPage(4)
-                setOnboarding('help')
-              }}
+              onBack={() => window.history.back()}
+            />
+          )}
+          {onboarding === 'link' && !helpFromHome && (
+            <LinkDevice
+              t={t}
+              languageId={ui.id}
+              onLinked={enterFamily}
+              onBack={() => window.history.back()}
             />
           )}
           {(helpFromHome || onboarding === 'help') && (
             <HowToStart
               t={t}
               languageId={ui.id}
-              startPage={helpFromHome ? 0 : helpStartPage}
+              startPage={helpStartPage}
+              onPage={setHelpStartPage}
               onCreate={() => {
                 setHelpStartPage(4)
                 setOnboarding('create')
@@ -488,7 +539,11 @@ function App() {
                 setHelpStartPage(4)
                 setOnboarding('join')
               }}
-              onBack={helpFromHome ? () => setHelpFromHome(false) : undefined}
+              onLink={() => {
+                setHelpStartPage(4)
+                setOnboarding('link')
+              }}
+              onBack={helpFromHome ? () => window.history.back() : undefined}
             />
           )}
         </main>
@@ -520,7 +575,14 @@ function App() {
             <IconLanguage />
             <span className="header-label">{t('changeLanguage')}</span>
           </button>
-          <button type="button" className="header-link" onClick={() => setHelpFromHome(true)}>
+          <button
+            type="button"
+            className="header-link"
+            onClick={() => {
+              setHelpStartPage(0)
+              setHelpFromHome(true)
+            }}
+          >
             <IconHelp />
             <span className="header-label">{t('howItWorks')}</span>
           </button>
@@ -577,6 +639,13 @@ function App() {
                 </button>
               )}
             </div>
+            <section className="home-voice card">
+              <h2>{t('homeVoiceTitle')}</h2>
+              <p>{t('homeVoiceHelp')}</p>
+              <button type="button" className="big-button secondary" onClick={() => setScreen('voice')}>
+                {t('openVoice')}
+              </button>
+            </section>
             {listError && (
               <p className="error" role="alert">
                 {listError}
@@ -785,10 +854,12 @@ function App() {
               saveFamilySession(next)
               setFamily(next)
             }}
-            onLeave={leaveFamily}
-            onClose={() => setScreen('home')}
+            onSignOut={() => endSession('/api/family/me/device')}
+            onClose={() => window.history.back()}
           />
         )}
+
+        {screen === 'voice' && <Voice t={t} canEdit={canEdit} languageCode={uiLanguage} />}
 
         {screen === 'book' && (
           <FamilyBook
