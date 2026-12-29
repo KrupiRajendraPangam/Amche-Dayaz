@@ -3,6 +3,7 @@
  */
 import workletUrl from './pcm-worklet.js?url'
 import { downsampleTo16Bit, joinPcm } from './pcm.js'
+import { readFamilySession } from './family.js'
 
 const TARGET_RATE = 16000
 const SAMPLES_PER_CHUNK = 1600 // 100 ms at 16 kHz
@@ -70,7 +71,10 @@ export function createLiveTranscriptSession({ languageCode, onEvent }) {
     socket.binaryType = 'arraybuffer'
 
     await new Promise((resolve, reject) => {
-      socket.onopen = resolve
+      socket.onopen = () => {
+        socket.send(JSON.stringify({ type: 'auth', token: readFamilySession()?.token || '' }))
+        resolve()
+      }
       socket.onerror = () => reject(new Error('Live transcript connection failed.'))
     })
 

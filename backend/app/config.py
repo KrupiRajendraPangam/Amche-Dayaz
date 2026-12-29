@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -15,7 +16,7 @@ class Settings(BaseSettings):
     )
 
     sarvam_api_key: str
-    edit_passcode: str
+    invite_code_pepper: str
     database_url: str = "postgresql+psycopg://aamchem:aamchem@localhost:5432/aamchem"
     recordings_dir: Path = BACKEND_DIR / "recordings"
 
@@ -27,13 +28,21 @@ class Settings(BaseSettings):
     transcribe_rate_limit: str = "10/minute"
     save_rate_limit: str = "10/minute"
 
-    # Ask retrieval: longest paragraph kept whole, overlap inside split paragraphs,
-    # and how many chunks each stage keeps.
+    # Ask retrieval: longest paragraph kept whole, shortest paragraph that stands alone,
+    # overlap inside split paragraphs, and how many chunks each stage keeps.
     chunk_chars: int = 800
+    chunk_min_chars: int = 150
     chunk_overlap_sentences: int = 1
     ask_vector_candidates: int = 24
     ask_rerank_candidates: int = 12
     ask_chunks_per_recording: int = 2
+
+    @field_validator("invite_code_pepper")
+    @classmethod
+    def pepper_is_long_enough(cls, value: str) -> str:
+        if len(value) < 32:
+            raise ValueError("INVITE_CODE_PEPPER must be at least 32 characters.")
+        return value
 
 
 @lru_cache

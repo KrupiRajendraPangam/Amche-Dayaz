@@ -199,9 +199,9 @@ def uses_background_transcription(source: str, duration: float, size: int = 0) -
     return duration > get_settings().max_rest_audio_seconds
 
 
-def get_recording_or_404(db: Session, recording_id: str) -> Recording:
+def get_recording_or_404(db: Session, recording_id: str, family_id: str | None = None) -> Recording:
     recording = db.get(Recording, recording_id)
-    if recording is None:
+    if recording is None or (family_id is not None and recording.family_id != family_id):
         raise HTTPException(404, "That recording was not found.")
     return recording
 

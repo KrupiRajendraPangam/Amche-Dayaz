@@ -7,7 +7,16 @@ import Recorder from './Recorder.jsx'
 import FamilyBook from './FamilyBook.jsx'
 import Landing from './Landing.jsx'
 import AskChat from './AskChat.jsx'
-import { IconSave, IconUpload } from './icons.jsx'
+import FamilySettings from './FamilySettings.jsx'
+import { CreateFamily, HowToStart, JoinFamily } from './Onboarding.jsx'
+import { IconHelp, IconLanguage, IconSave, IconSettings, IconUpload } from './icons.jsx'
+import {
+  apiFetch,
+  clearFamilySession,
+  onUnauthorized,
+  readFamilySession,
+  saveFamilySession,
+} from './family.js'
 import { LANGUAGES, languageByCode, readSavedLanguage, saveLanguage } from './languages.js'
 import { translate } from './i18n.js'
 import './App.css'
@@ -68,6 +77,11 @@ function App() {
   const [pendingQuestion, setPendingQuestion] = useState(null)
   const [bookFocusId, setBookFocusId] = useState('')
   const [bookHighlight, setBookHighlight] = useState(null)
+  const [family, setFamily] = useState(readFamilySession)
+  const [onboarding, setOnboarding] = useState('help')
+  const [helpFromHome, setHelpFromHome] = useState(false)
+  const [helpStartPage, setHelpStartPage] = useState(0)
+  const canEdit = family?.role === 'editor'
 
   function setScreen(next) {
     if (next !== 'book') {
@@ -104,7 +118,7 @@ function App() {
   async function loadRecordings() {
     setListError('')
     try {
-      const response = await fetch('/api/recordings')
+      const response = await apiFetch('/api/recordings')
       if (!response.ok) throw new Error(await readError(response))
       setRecordings(await response.json())
     } catch (err) {
@@ -113,9 +127,10 @@ function App() {
   }
 
   useEffect(() => {
+    if (!family) return
     if (screen === 'home' || screen === 'book') loadRecordings()
     if (screen === 'questions') loadQuestions()
-  }, [screen])
+  }, [screen, family])
 
   useEffect(() => {
     const pending = recordings.some((item) => item.transcript_status === 'pending')
@@ -149,7 +164,7 @@ function App() {
     setListError('')
     setQuestionsReady(false)
     try {
-      const response = await fetch('/api/questions')
+      const response = await apiFetch('/api/questions')
       if (!response.ok) throw new Error(await readError(response))
       setQuestions(await response.json())
     } catch (err) {
@@ -164,7 +179,7 @@ function App() {
     setAskNote('')
     setError('')
     try {
-      const response = await fetch(request.url, request.options)
+      const response = await apiFetch(request.url, request.options)
       if (!response.ok) throw new Error(await readError(response))
       const result = await response.json()
       setAnswer(result)
@@ -230,7 +245,7 @@ function App() {
     setStatus('saving')
     setError('')
     try {
-      const response = await fetch(`/api/recordings/${recording.id}`, { method: 'DELETE' })
+      const response = await apiFetch(`/api/recordings/${recording.id}`, { method: 'DELETE' })
       if (!response.ok) throw new Error(await readError(response))
       await loadRecordings()
     } catch (err) {
@@ -256,7 +271,7 @@ function App() {
     if (pendingQuestion) body.append('question_id', pendingQuestion.id)
 
     try {
-      const response = await fetch('/api/recordings', {
+      const response = await apiFetch('/api/recordings', {
         method: 'POST',
         body,
       })
@@ -278,7 +293,7 @@ function App() {
     const body = new FormData()
     body.append('transcript', transcript)
     try {
-      const response = await fetch(`/api/recordings/${recording.id}`, {
+      const response = await apiFetch(`/api/recordings/${recording.id}`, {
         method: 'PATCH',
         body,
       })
@@ -295,7 +310,7 @@ function App() {
     setStatus('saving')
     setError('')
     try {
-      const response = await fetch(`/api/recordings/${recording.id}/${action}`, {
+      const response = await apiFetch(`/api/recordings/${recording.id}/${action}`, {
         method: 'POST',
       })
       if (!response.ok) throw new Error(await readError(response))
@@ -323,6 +338,68 @@ function App() {
   useEffect(() => {
     if (uiLanguage) applyDocumentLanguage(uiLanguage)
   }, [uiLanguage])
+
+  useEffect(() => {
+    onUnauthorized(() => {
+      setFamily(null)
+      setOnboarding('help')
+      setHelpFromHome(false)
+      setHelpStartPage(0)
+      setRecordings([])
+      setQuestions([])
+      setAnswer(null)
+      setChatOpen(false)
+      setScreen('home')
+    })
+    return () => onUnauthorized(null)
+  }, [])
+
+  useEffect(() => {
+    if (!family) return undefined
+    let cancelled = false
+    apiFetch('/api/family')
+      .then(async (response) => {
+        if (!response.ok || cancelled) return
+        const body = await response.json()
+        const next = {
+          ...family,
+          familyName: body.family.name,
+          memberName: body.me.name,
+          role: body.me.role,
+        }
+        saveFamilySession(next)
+        setFamily(next)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [family?.token])
+
+  function enterFamily(session) {
+    setFamily(session)
+    setHelpFromHome(false)
+    setOnboarding('help')
+    setHelpStartPage(0)
+    setScreen('home')
+  }
+
+  async function leaveFamily() {
+    const response = await apiFetch('/api/family/me', { method: 'DELETE' })
+    // A rejected token has already cleared the session in apiFetch.
+    if (response.status === 401) return
+    if (!response.ok) throw new Error(await readError(response))
+    clearFamilySession()
+    setFamily(null)
+    setOnboarding('help')
+    setHelpFromHome(false)
+    setHelpStartPage(0)
+    setRecordings([])
+    setQuestions([])
+    setAnswer(null)
+    setChatOpen(false)
+    setScreen('home')
+  }
 
   useLayoutEffect(() => {
     const header = headerRef.current
@@ -352,26 +429,108 @@ function App() {
     )
   }
 
+  if (!family || helpFromHome) {
+    return (
+      <div className="app-shell">
+        <header className="app-header" ref={headerRef}>
+          <div className="brand-lockup">
+            <img src="/logo-512.png" alt="" />
+            <div className="brand">
+              <h1 lang={ui.id}>{t('appName')}</h1>
+              <p className="brand-tagline" lang={ui.id}>{t('tagline')}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="change-language"
+            onClick={() => {
+              setDraftLanguage('')
+              setChangingLanguage(true)
+            }}
+          >
+            <IconLanguage />
+            <span className="header-label">{t('changeLanguage')}</span>
+          </button>
+        </header>
+        <main className="screen screen-plain">
+          {onboarding === 'create' && !helpFromHome && (
+            <CreateFamily
+              t={t}
+              languageId={ui.id}
+              onCreated={enterFamily}
+              onBack={() => {
+                setHelpStartPage(4)
+                setOnboarding('help')
+              }}
+            />
+          )}
+          {onboarding === 'join' && !helpFromHome && (
+            <JoinFamily
+              t={t}
+              languageId={ui.id}
+              onJoined={enterFamily}
+              onBack={() => {
+                setHelpStartPage(4)
+                setOnboarding('help')
+              }}
+            />
+          )}
+          {(helpFromHome || onboarding === 'help') && (
+            <HowToStart
+              t={t}
+              languageId={ui.id}
+              startPage={helpFromHome ? 0 : helpStartPage}
+              onCreate={() => {
+                setHelpStartPage(4)
+                setOnboarding('create')
+              }}
+              onJoin={() => {
+                setHelpStartPage(4)
+                setOnboarding('join')
+              }}
+              onBack={helpFromHome ? () => setHelpFromHome(false) : undefined}
+            />
+          )}
+        </main>
+      </div>
+    )
+  }
+
+  const navItems = canEdit ? NAV : NAV.filter(([id]) => id !== 'record')
+
   return (
     <div className="app-shell">
       <header className="app-header" ref={headerRef}>
-        <img src="/logo-512.png" alt="" />
-        <div className="brand">
-          <h1 lang={ui.id}>{t('appName')}</h1>
-          <p lang={ui.id}>{t('tagline')}</p>
+        <div className="brand-lockup">
+          <img src="/logo-512.png" alt="" />
+          <div className="brand">
+            <h1 lang={ui.id}>{t('appName')}</h1>
+            <p className="brand-tagline" lang={ui.id}>{t('tagline')}</p>
+          </div>
         </div>
-        <button
-          type="button"
-          className="change-language"
-          onClick={() => {
-            setDraftLanguage('')
-            setChangingLanguage(true)
-          }}
-        >
-          {t('changeLanguage')}
-        </button>
+        <div className="header-tools">
+          <button
+            type="button"
+            className="header-link"
+            onClick={() => {
+              setDraftLanguage('')
+              setChangingLanguage(true)
+            }}
+          >
+            <IconLanguage />
+            <span className="header-label">{t('changeLanguage')}</span>
+          </button>
+          <button type="button" className="header-link" onClick={() => setHelpFromHome(true)}>
+            <IconHelp />
+            <span className="header-label">{t('howItWorks')}</span>
+          </button>
+          <button type="button" className="header-link" onClick={() => setScreen('settings')}>
+            <IconSettings />
+            <span className="header-label">{t('familySettings')}</span>
+          </button>
+        </div>
         <nav className="desk-nav" aria-label="Main">
-          {NAV.map(([id, key]) => (
+          {navItems.map(([id, key]) => (
             <button
               key={id}
               type="button"
@@ -412,9 +571,11 @@ function App() {
                 </div>
                 <div className="page-block" aria-hidden="true" />
               </div>
-              <button type="button" className="big-button" onClick={() => openRecord()}>
-                {t('recordNew')}
-              </button>
+              {canEdit && (
+                <button type="button" className="big-button" onClick={() => openRecord()}>
+                  {t('recordNew')}
+                </button>
+              )}
             </div>
             {listError && (
               <p className="error" role="alert">
@@ -439,9 +600,11 @@ function App() {
               {questions.map((question) => (
                 <article className="card" key={question.id}>
                   <p>{question.question_text}</p>
-                  <button type="button" className="big-button" onClick={() => openRecord(question)}>
-                    {t('recordAnswer')}
-                  </button>
+                  {canEdit && (
+                    <button type="button" className="big-button" onClick={() => openRecord(question)}>
+                      {t('recordAnswer')}
+                    </button>
+                  )}
                 </article>
               ))}
             </div>
@@ -614,6 +777,19 @@ function App() {
           </section>
         )}
 
+        {screen === 'settings' && (
+          <FamilySettings
+            t={t}
+            session={family}
+            onSession={(next) => {
+              saveFamilySession(next)
+              setFamily(next)
+            }}
+            onLeave={leaveFamily}
+            onClose={() => setScreen('home')}
+          />
+        )}
+
         {screen === 'book' && (
           <FamilyBook
             recordings={recordings}
@@ -628,6 +804,7 @@ function App() {
               setBookHighlight(null)
             }}
             focusHighlight={bookHighlight}
+            canEdit={canEdit}
             onRecord={() => openRecord()}
             onRetry={(recording) => reprocess(recording, 'retry-transcription')}
             onReprocess={reprocess}
@@ -673,6 +850,7 @@ function App() {
           )
           setScreen('book')
         }}
+        canRecord={canEdit}
         onRecordAnswer={() => {
           setChatOpen(false)
           openRecord(answer?.saved_question)
@@ -685,7 +863,7 @@ function App() {
       />
 
       <nav className="bottom-nav" aria-label="Main">
-        {NAV.map(([id, key]) => (
+        {navItems.map(([id, key]) => (
           <button
             key={id}
             type="button"

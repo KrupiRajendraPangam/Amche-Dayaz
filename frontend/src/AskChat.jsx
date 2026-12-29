@@ -4,6 +4,7 @@
  */
 import { useEffect, useId, useRef, useState } from 'react'
 import Recorder from './Recorder.jsx'
+import RecordingAudio from './RecordingAudio.jsx'
 import { IconChat, IconCloseChat, IconMic, IconSend } from './icons.jsx'
 
 function BookAvatar() {
@@ -61,6 +62,7 @@ export default function AskChat({
   onSpokenSubmit,
   onToggleEnglish,
   onOpenBook,
+  canRecord = true,
   onRecordAnswer,
   onSeeWaiting,
   onAskAgain,
@@ -177,9 +179,7 @@ export default function AskChat({
                   ) : (
                     <p className="ask-answer-title">{t('answerTitle')}</p>
                   )}
-                  <audio controls src={recording.audio_url} preload="metadata">
-                    {t('cannotPlay')}
-                  </audio>
+                  <RecordingAudio src={recording.audio_url} t={t} />
                   {refined ? <Reference t={t}>{source}</Reference> : source}
                   <button type="button" className="ask-chip" onClick={onAskAgain}>
                     {t('askAgain')}
@@ -194,9 +194,11 @@ export default function AskChat({
                 <div className="ask-bubble book ask-answer">
                   <p className="ask-answer-title">{t('notToldYet')}</p>
                   <p>{t('notToldHelp')}</p>
-                  <button type="button" className="ask-chip solid" onClick={onRecordAnswer}>
-                    {t('recordAnswer')}
-                  </button>
+                  {canRecord && (
+                    <button type="button" className="ask-chip solid" onClick={onRecordAnswer}>
+                      {t('recordAnswer')}
+                    </button>
+                  )}
                   <button type="button" className="ask-chip" onClick={onSeeWaiting}>
                     {t('seeWaiting')}
                   </button>

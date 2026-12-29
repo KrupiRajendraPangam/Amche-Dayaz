@@ -45,7 +45,9 @@ def question_query_text(question: str) -> str:
 
 def _chunks_for(transcript: str) -> list[Chunk]:
     settings = get_settings()
-    return chunk_transcript(transcript, settings.chunk_chars, settings.chunk_overlap_sentences)
+    return chunk_transcript(
+        transcript, settings.chunk_chars, settings.chunk_overlap_sentences, settings.chunk_min_chars
+    )
 
 
 def _embed_in_batches(texts: list[str]) -> list[list[float]]:
@@ -186,21 +188,23 @@ def _embed_question(question: str) -> list[float]:
     return sarvam_client.embed_texts(query)[0]
 
 
-def _searchable_chunks():
+def _searchable_chunks(family_id: str):
     return (
+        Recording.family_id == family_id,
         Recording.transcript_status == "ready",
         RecordingChunk.embedding.is_not(None),
         RecordingChunk.embedding_model == EMBED_MODEL,
     )
 
 
-def candidate_chunks(db: Session, question: str) -> list[ChunkMatch]:
-    """Return the nearest chunks, a few from each page first, then any spare places."""
+def candidate_chunks(db: Session, question: str, family_id: str) -> list[ChunkMatch]:
+    """Return the nearest chunks in this family, a few from each page first, then any spare places."""
     settings = get_settings()
+    searchable = _searchable_chunks(family_id)
     has_chunks = db.scalar(
         select(RecordingChunk.id)
         .join(Recording, Recording.id == RecordingChunk.recording_id)
-        .where(*_searchable_chunks())
+        .where(*searchable)
         .limit(1)
     )
     if has_chunks is None:
@@ -217,7 +221,7 @@ def candidate_chunks(db: Session, question: str) -> list[ChunkMatch]:
             .label("rank"),
         )
         .join(Recording, Recording.id == RecordingChunk.recording_id)
-        .where(*_searchable_chunks())
+        .where(*searchable)
         .subquery()
     )
     rows = db.execute(

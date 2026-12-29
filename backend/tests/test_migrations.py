@@ -38,7 +38,11 @@ def test_upgrade_creates_both_tables_and_the_category_index(migration_db):
     command.upgrade(cfg, "head")
 
     insp = inspect(engine)
-    assert {"recordings", "recording_chunks", "unanswered_questions"} <= set(insp.get_table_names())
+    assert {"families", "family_members", "recordings", "recording_chunks", "unanswered_questions"} <= set(
+        insp.get_table_names()
+    )
+    assert "family_id" in {column["name"] for column in insp.get_columns("recordings")}
+    assert "family_id" in {column["name"] for column in insp.get_columns("unanswered_questions")}
     chunk_indexes = {index["name"] for index in insp.get_indexes("recording_chunks")}
     assert "ix_recording_chunks_recording_id" in chunk_indexes
     index_names = {index["name"] for index in insp.get_indexes("recordings")}
@@ -68,4 +72,43 @@ def test_downgrade_removes_both_tables(migration_db):
     assert "recordings" not in tables
     assert "recording_chunks" not in tables
     assert "unanswered_questions" not in tables
+    assert "families" not in tables
+    assert "family_members" not in tables
     engine.dispose()
+
+
+def test_migration_assigns_existing_rows_to_the_default_family(migration_db):
+    cfg, engine = migration_db
+    command.upgrade(cfg, "0006_recording_chunks")
+    now = "2026-12-28T00:00:00+00:00"
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO recordings (id, teller_name, language_code, category, consent_given, "
+                "audio_filename, audio_mime, source, transcript_status, is_sample, created_at, updated_at) "
+                "VALUES ('rec-1', 'Aai', 'kok-IN', 'story', true, 'rec.wav', 'audio/wav', 'upload', "
+                "'ready', false, :now, :now)"
+            ),
+            {"now": now},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO unanswered_questions (id, question_text, language_code, created_at) "
+                "VALUES ('q-1', 'What did Aai say?', 'kok-IN', :now)"
+            ),
+            {"now": now},
+        )
+
+    command.upgrade(cfg, "head")
+
+    with engine.connect() as connection:
+        family = connection.execute(text("SELECT id, name FROM families")).one()
+        recording_family = connection.execute(text("SELECT family_id FROM recordings WHERE id = 'rec-1'")).scalar()
+        question_family = connection.execute(
+            text("SELECT family_id FROM unanswered_questions WHERE id = 'q-1'")
+        ).scalar()
+    engine.dispose()
+
+    assert family.name == "Our family"
+    assert recording_family == family.id
+    assert question_family == family.id

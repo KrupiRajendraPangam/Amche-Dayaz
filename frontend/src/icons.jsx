@@ -136,6 +136,42 @@ export function IconCloseChat() {
   )
 }
 
+export function IconLanguage() {
+  return (
+    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      <path
+        d="M4.5 12h15M12 4.2c2.4 2.6 3.6 5.2 3.6 7.8s-1.2 5.2-3.6 7.8c-2.4-2.6-3.6-5.2-3.6-7.8S9.6 6.8 12 4.2Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      />
+    </svg>
+  )
+}
+
+export function IconHelp() {
+  return (
+    <Icon>
+      <path
+        fill="currentColor"
+        d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Zm0 13.2a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2ZM12 6.6c-1.8 0-3.1 1.1-3.1 2.8h2c0-.6.4-1 1.1-1s1.1.4 1.1 1c0 .5-.3.8-1 1.2-.9.5-1.6 1.1-1.6 2.4v.4h2v-.3c0-.6.3-.9 1-1.3.9-.5 1.6-1.2 1.6-2.4 0-1.7-1.3-2.8-3.1-2.8Z"
+      />
+    </Icon>
+  )
+}
+
+export function IconSettings() {
+  return (
+    <Icon>
+      <path
+        fill="currentColor"
+        d="M10.2 3h3.6l.4 2.1 1.7.7 1.8-1.2 2.5 2.5-1.2 1.8.7 1.7 2.1.4v3.6l-2.1.4-.7 1.7 1.2 1.8-2.5 2.5-1.8-1.2-1.7.7-.4 2.1h-3.6l-.4-2.1-1.7-.7-1.8 1.2-2.5-2.5 1.2-1.8-.7-1.7L3 13.8v-3.6l2.1-.4.7-1.7-1.2-1.8 2.5-2.5 1.8 1.2 1.7-.7L10.2 3ZM12 9.2A2.8 2.8 0 1 0 12 14.8 2.8 2.8 0 0 0 12 9.2Z"
+      />
+    </Icon>
+  )
+}
+
 export const CATEGORY_ICONS = {
   ritual: IconRitual,
   culture: IconCulture,

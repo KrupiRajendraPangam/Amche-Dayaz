@@ -90,13 +90,36 @@ def _split_paragraph(text: str, start: int, end: int, target: int, overlap: int)
     return passages
 
 
-def chunk_transcript(text: str, target: int = 800, overlap: int = 1) -> list[Chunk]:
-    """Make one passage per paragraph. Paragraphs longer than `target` are split by sentence."""
+def _merge_short(spans: list[tuple[int, int]], minimum: int, limit: int) -> list[tuple[int, int]]:
+    """Join each paragraph under `minimum` to the next one, or the last one to the one before it."""
+    merged: list[tuple[int, int]] = []
+    index = 0
+    while index < len(spans):
+        start, end = spans[index]
+        index += 1
+        while end - start < minimum and index < len(spans) and spans[index][1] - start <= limit:
+            end = spans[index][1]
+            index += 1
+        merged.append((start, end))
+    if len(merged) > 1:
+        previous_start = merged[-2][0]
+        start, end = merged[-1]
+        if end - start < minimum and end - previous_start <= limit:
+            merged[-2:] = [(previous_start, end)]
+    return merged
+
+
+def chunk_transcript(text: str, target: int = 800, overlap: int = 1, minimum: int = 150) -> list[Chunk]:
+    """Make one passage per paragraph.
+
+    Paragraphs shorter than `minimum` join a neighbour when the result fits `target`.
+    Paragraphs longer than `target` are split by sentence.
+    """
     text = text or ""
     target = max(1, target)
     overlap = max(0, overlap)
     spans: list[tuple[int, int]] = []
-    for start, end in _paragraphs(text):
+    for start, end in _merge_short(_paragraphs(text), minimum, target):
         if end - start <= target:
             spans.append((start, end))
         else:

@@ -37,6 +37,23 @@ async def read_limited(upload: UploadFile, max_bytes: int) -> bytes:
     return data
 
 
+def requested_range(header: str | None, size: int) -> tuple[int, int] | None:
+    """Return the first and last byte a Range header asks for, or None to send the whole file."""
+    match = re.fullmatch(r"bytes=([0-9]{0,18})-([0-9]{0,18})", (header or "").strip())
+    if match is None or match.groups() == ("", ""):
+        return None
+    first, last = match.groups()
+    if first:
+        start, end = int(first), min(int(last), size - 1) if last else size - 1
+        if last and int(last) < start:
+            return None
+    else:
+        start, end = max(0, size - int(last)), size - 1
+    if start >= size:
+        raise HTTPException(416, "That part of the recording does not exist.", {"Content-Range": f"bytes */{size}"})
+    return start, end
+
+
 def audio_duration_seconds(path: Path) -> float:
     """Return the audio duration, decoding the file when the container has no duration header
     (common for browser-recorded WebM)."""
