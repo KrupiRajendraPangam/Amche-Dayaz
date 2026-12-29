@@ -406,7 +406,9 @@ async def _reply_to_voice_message(
 
 
 @router.post("/api/voice-profiles/{profile_id}/messages")
+@limiter.limit(get_settings().save_rate_limit)
 async def create_voice_message(
+    request: Request,
     profile_id: str,
     payload: dict,
     db: Session = Depends(get_db),

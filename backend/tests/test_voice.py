@@ -180,6 +180,22 @@ def test_chat_returns_reply_and_audio(fake_client):
     assert audio.content
 
 
+def test_typed_voice_messages_are_rate_limited(fake_client):
+    profile_id = _ready(fake_client)
+    fake_client.chat.voice_reply = "Yes, I am here."
+
+    statuses = [
+        client.post(
+            f"/api/voice-profiles/{profile_id}/messages",
+            json={"text": f"Hello {index}", "language_code": "en-IN"},
+        ).status_code
+        for index in range(11)
+    ]
+
+    assert statuses[:10] == [200] * 10
+    assert statuses[10] == 429
+
+
 def test_greeting_is_answered_as_conversation(fake_client):
     profile_id = _ready(fake_client)
     fake_client.chat.voice_reply = "Hello. I am glad you called."
