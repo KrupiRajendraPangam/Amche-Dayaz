@@ -1,15 +1,16 @@
 /**
- * Family members, roles, a new invite code, and leaving the family.
+ * Family members, roles, a new invite code, and this person's devices.
  */
 import { useEffect, useState } from 'react'
 import { apiFetch } from './family.js'
 
-export default function FamilySettings({ t, session, onSession, onLeave, onClose }) {
+export default function FamilySettings({ t, session, onSession, onSignOut, onClose }) {
   const [family, setFamily] = useState(null)
   const [familyName, setFamilyName] = useState(session.familyName || '')
   const [memberName, setMemberName] = useState(session.memberName || '')
   const [error, setError] = useState('')
   const [inviteCode, setInviteCode] = useState('')
+  const [linkCode, setLinkCode] = useState('')
   const [busy, setBusy] = useState(false)
   const editor = session.role === 'editor'
 
@@ -108,16 +109,31 @@ export default function FamilySettings({ t, session, onSession, onLeave, onClose
     setInviteCode(body.invite_code)
   }
 
-  async function leave() {
+  async function run(action) {
     setBusy(true)
     setError('')
     try {
-      await onLeave()
+      await action()
     } catch (err) {
       setError(err.message === 'Failed to fetch' ? t('cannotReach') : err.message)
     } finally {
       setBusy(false)
     }
+  }
+
+  async function makeLinkCode() {
+    const response = await apiFetch('/api/family/me/link-code', { method: 'POST' })
+    if (response.status === 429) throw new Error(t('tooManyJoins'))
+    if (!response.ok) throw new Error(t('tryAgain'))
+    setLinkCode((await response.json()).link_code)
+  }
+
+  async function signOutOthers() {
+    const response = await apiFetch('/api/family/me/other-devices', { method: 'DELETE' })
+    if (!response.ok) throw new Error(t('tryAgain'))
+    // Signing out the others also cancels a code that was not used yet.
+    setLinkCode('')
+    await load()
   }
 
   return (
@@ -176,9 +192,27 @@ export default function FamilySettings({ t, session, onSession, onLeave, onClose
         </div>
       )}
       <div className="stack-actions">
-        <button type="button" className="big-button" onClick={leave} disabled={busy}>
-          {t('leaveFamily')}
+        <button type="button" className="big-button secondary" onClick={() => run(makeLinkCode)} disabled={busy}>
+          {t('linkPhone')}
         </button>
+        {linkCode && (
+          <>
+            <p className="invite-code">{linkCode}</p>
+            <p>{t('linkPhoneHelp')}</p>
+          </>
+        )}
+        {family?.device_count > 1 && (
+          <>
+            <button type="button" className="big-button secondary" onClick={() => run(onSignOut)} disabled={busy}>
+              {t('signOutDevice')}
+            </button>
+            <button type="button" className="big-button secondary" onClick={() => run(signOutOthers)} disabled={busy}>
+              {t('signOutOthers')}
+            </button>
+          </>
+        )}
+      </div>
+      <div className="stack-actions">
         <button type="button" className="big-button secondary" onClick={onClose}>
           {t('back')}
         </button>

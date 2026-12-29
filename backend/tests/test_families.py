@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.claim_family import claim_default_family
 from app.db import SessionLocal
 from app.limits import limiter
-from app.models import Family, FamilyMember
+from app.models import Family, MemberDevice
 from tests.test_api import client
 from tests.test_recordings_api import save_story
 
@@ -44,17 +44,18 @@ def test_create_is_rate_limited():
     assert statuses[10] == 429
 
 
-def test_leaving_revokes_the_token_and_rejoining_makes_a_new_listener(family_book):
+def test_a_removed_member_rejoins_as_a_new_listener(family_book):
     old_token = family_book["token"]
     second_editor = client.post(
         "/api/families/join",
         json={"invite_code": family_book["invite_code"], "member_name": "Pai", "role": "editor"},
     ).json()
 
-    left = client.delete("/api/family/me")
+    _as(second_editor["token"])
+    removed = client.delete(f"/api/family/members/{family_book['member']['id']}")
 
-    assert left.status_code == 200
-    assert left.json() == {"status": "left"}
+    assert removed.status_code == 200
+    _as(old_token)
     assert client.get("/api/family").status_code == 401
 
     # The old token is still sent here, and must not bring the old member or role back.
@@ -75,26 +76,6 @@ def test_leaving_revokes_the_token_and_rejoining_makes_a_new_listener(family_boo
     assert promoted.status_code == 200
     _as(body["token"])
     assert client.get("/api/family").json()["me"]["role"] == "editor"
-
-
-def test_the_only_editor_can_leave_only_when_nobody_else_remains(family_book):
-    listener = client.post(
-        "/api/families/join",
-        json={"invite_code": family_book["invite_code"], "member_name": "Kaki"},
-    ).json()
-
-    refused = client.delete("/api/family/me")
-    assert refused.status_code == 400
-    assert "at least one editor" in refused.json()["detail"]
-    assert client.get("/api/family").status_code == 200
-
-    _as(listener["token"])
-    assert client.delete("/api/family/me").status_code == 200
-    assert client.get("/api/family").status_code == 401
-
-    _as(family_book["token"])
-    assert client.delete("/api/family/me").status_code == 200
-    assert client.get("/api/family").status_code == 401
 
 
 def test_join_with_the_code_returns_a_listener_token():
@@ -141,12 +122,36 @@ def test_join_is_rate_limited():
 def test_database_stores_no_plaintext_code_or_token(family_book):
     with SessionLocal() as db:
         family = db.get(Family, family_book["family_id"])
-        member = db.get(FamilyMember, family_book["member"]["id"])
+        device = db.scalar(select(MemberDevice).where(MemberDevice.member_id == family_book["member"]["id"]))
 
     assert family.invite_code_hash != family_book["invite_code"]
     assert family_book["invite_code"] not in family.invite_code_hash
-    assert member.token_hash != family_book["token"]
-    assert family_book["token"] not in member.token_hash
+    assert device.token_hash != family_book["token"]
+    assert family_book["token"] not in device.token_hash
+
+
+def _assert_expires_in_seven_days(family_id):
+    with SessionLocal() as db:
+        left = db.get(Family, family_id).invite_code_expires_at - datetime.now(timezone.utc)
+    assert timedelta(days=6, hours=23) < left <= timedelta(days=7)
+
+
+def test_new_and_rotated_codes_last_seven_days(family_book):
+    _assert_expires_in_seven_days(family_book["family_id"])
+
+    with SessionLocal() as db:
+        db.get(Family, family_book["family_id"]).invite_code_expires_at = datetime.now(timezone.utc)
+        db.commit()
+    assert client.post("/api/family/invite-code/rotate", json={}).status_code == 200
+    _assert_expires_in_seven_days(family_book["family_id"])
+
+
+def test_rotating_still_accepts_a_chosen_date():
+    chosen = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    rotated = client.post("/api/family/invite-code/rotate", json={"invite_code_expires_at": chosen.isoformat()})
+
+    assert rotated.status_code == 200
+    assert datetime.fromisoformat(rotated.json()["invite_code_expires_at"]) == chosen
 
 
 def test_rotating_replaces_the_code_and_keeps_existing_tokens(family_book):
@@ -307,6 +312,7 @@ def test_claim_code_lets_the_first_person_become_editor():
 
     new_code = joined.json()["invite_code"]
     assert new_code and new_code != code
+    _assert_expires_in_seven_days(family_id)
     second = client.post("/api/families/join", json={"invite_code": new_code, "member_name": "Pai"})
     assert second.status_code == 200
     assert second.json()["family_id"] == family_id

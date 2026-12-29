@@ -28,6 +28,14 @@ export function IconStop() {
   )
 }
 
+export function IconCheck() {
+  return (
+    <Icon>
+      <path fill="currentColor" d="M9.2 16.6 4.8 12.2l1.4-1.4 3 3 8-8 1.4 1.4z" />
+    </Icon>
+  )
+}
+
 export function IconClose() {
   return (
     <Icon>

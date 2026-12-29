@@ -21,6 +21,7 @@ export default function Landing({ selected, onSelect, onContinue }) {
       <p className="landing-english">Our Heritage</p>
       <p className="landing-tagline">{t('tagline')}</p>
       <p className="landing-about">{t('landingAbout')}</p>
+      <p className="landing-about">{t('landingVoice')}</p>
       <h1 lang={languageId}>{t('chooseLanguage')}</h1>
       <p className="landing-help">{t('pickOne')}</p>
       <div className="language-grid" role="listbox" aria-label={t('chooseLanguage')}>
