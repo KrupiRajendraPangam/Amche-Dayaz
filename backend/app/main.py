@@ -11,15 +11,17 @@ from contextlib import asynccontextmanager
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from slowapi.util import get_remote_address
 from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
 
 from app.audio import audio_duration_seconds, check_upload_type, read_limited
+from app.auth import Caller, require_editor, require_family
 from app.config import get_settings
 from app.db import get_db
+from app.families import router as families_router
+from app.limits import limiter
 from app.embeddings import (
     backfill_missing_embeddings,
     candidate_chunks,
@@ -49,8 +51,6 @@ from app.sarvam_client import choose_chunk, transcribe_short_clip, translate_to_
 settings = get_settings()
 settings.recordings_dir.mkdir(parents=True, exist_ok=True)
 
-limiter = Limiter(key_func=get_remote_address)
-
 logger = logging.getLogger("uvicorn.error")
 
 
@@ -74,6 +74,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Aamchem Dayaj API", lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.include_router(families_router)
 
 STAGE1_LANGUAGES = APP_LANGUAGES
 LANGUAGE_ERROR = "Please choose a language from the list."
@@ -101,6 +102,7 @@ async def transcribe_preview(
     request: Request,
     file: UploadFile = File(...),
     language_code: str = Form("kok-IN"),
+    caller: Caller = Depends(require_family),
 ):
     if language_code not in STAGE1_LANGUAGES:
         raise HTTPException(400, LANGUAGE_ERROR)
@@ -131,11 +133,20 @@ async def transcribe_preview(
 
 
 @app.get("/api/recordings")
-def list_recordings(category: str | None = None, db: Session = Depends(get_db)):
+def list_recordings(
+    category: str | None = None,
+    db: Session = Depends(get_db),
+    caller: Caller = Depends(require_family),
+):
     if category and category not in CATEGORIES:
         raise HTTPException(400, "Category must be ritual, culture, recipe or story.")
 
-    query = select(Recording).options(defer(Recording.audio_data)).order_by(Recording.created_at.desc())
+    query = (
+        select(Recording)
+        .options(defer(Recording.audio_data))
+        .where(Recording.family_id == caller.family.id)
+        .order_by(Recording.created_at.desc())
+    )
     if category:
         query = query.where(Recording.category == category)
     rows = db.scalars(query).all()
@@ -143,9 +154,11 @@ def list_recordings(category: str | None = None, db: Session = Depends(get_db)):
 
 
 @app.get("/api/recordings/{recording_id}")
-def get_recording(recording_id: str, db: Session = Depends(get_db)):
+def get_recording(recording_id: str, db: Session = Depends(get_db), caller: Caller = Depends(require_family)):
     recording = db.scalars(
-        select(Recording).options(defer(Recording.audio_data)).where(Recording.id == recording_id)
+        select(Recording)
+        .options(defer(Recording.audio_data))
+        .where(Recording.id == recording_id, Recording.family_id == caller.family.id)
     ).first()
     if recording is None:
         raise HTTPException(404, "That recording was not found.")
@@ -153,8 +166,12 @@ def get_recording(recording_id: str, db: Session = Depends(get_db)):
 
 
 @app.get("/api/recordings/{recording_id}/audio")
-def get_recording_audio(recording_id: str, db: Session = Depends(get_db)):
-    recording = get_recording_or_404(db, recording_id)
+def get_recording_audio(
+    recording_id: str,
+    db: Session = Depends(get_db),
+    caller: Caller = Depends(require_family),
+):
+    recording = get_recording_or_404(db, recording_id, caller.family.id)
     data = recording_audio_bytes(recording)
     if not data:
         raise HTTPException(404, "The audio file for this recording is missing.")
@@ -178,6 +195,7 @@ async def create_recording(
     source: str = Form("upload"),
     question_id: str | None = Form(None),
     db: Session = Depends(get_db),
+    caller: Caller = Depends(require_editor),
 ):
     name = validate_metadata(teller_name, language_code, category, _parse_consent(consent_given))
     if source not in SOURCES:
@@ -189,8 +207,16 @@ async def create_recording(
     filename = f"{recording_id}{extension}"
     duration = await run_in_threadpool(measure_audio_bytes, data, extension)
 
+    if question_id:
+        question = db.get(UnansweredQuestion, question_id)
+        if question is None or question.family_id != caller.family.id:
+            raise HTTPException(404, "That question was not found.")
+        if question.answered_recording_id:
+            raise HTTPException(400, "That question already has an answer.")
+
     recording = Recording(
         id=recording_id,
+        family_id=caller.family.id,
         teller_name=name,
         language_code=language_code,
         category=category,
@@ -207,11 +233,6 @@ async def create_recording(
     db.refresh(recording)
 
     if question_id:
-        question = db.get(UnansweredQuestion, question_id)
-        if question is None:
-            raise HTTPException(404, "That question was not found.")
-        if question.answered_recording_id:
-            raise HTTPException(400, "That question already has an answer.")
         question.answered_recording_id = recording.id
         db.commit()
 
@@ -221,7 +242,7 @@ async def create_recording(
 
     await process_recording(recording.id)
     db.expire_all()
-    return recording_to_dict(get_recording_or_404(db, recording.id))
+    return recording_to_dict(get_recording_or_404(db, recording.id, caller.family.id))
 
 
 @app.post("/api/recordings/{recording_id}/retry-transcription")
@@ -231,12 +252,15 @@ async def retry_transcription(
     recording_id: str,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
+    caller: Caller = Depends(require_family),
 ):
-    recording = get_recording_or_404(db, recording_id)
+    recording = get_recording_or_404(db, recording_id, caller.family.id)
+    if caller.member.role != "editor":
+        raise HTTPException(403, "Only an editor can do that.")
     if recording.transcript_status == "ready" and recording.english_translation:
         return recording_to_dict(recording)
 
-    return await _reprocess_recording(recording, background_tasks, db)
+    return await _reprocess_recording(recording, background_tasks, db, caller.family.id)
 
 
 @app.post("/api/recordings/{recording_id}/reprocess")
@@ -246,14 +270,19 @@ async def reprocess_recording(
     recording_id: str,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
+    caller: Caller = Depends(require_family),
 ):
-    recording = get_recording_or_404(db, recording_id)
+    recording = get_recording_or_404(db, recording_id, caller.family.id)
+    if caller.member.role != "editor":
+        raise HTTPException(403, "Only an editor can do that.")
     if recording.transcript_status == "pending":
         return recording_to_dict(recording)
-    return await _reprocess_recording(recording, background_tasks, db)
+    return await _reprocess_recording(recording, background_tasks, db, caller.family.id)
 
 
-async def _reprocess_recording(recording: Recording, background_tasks: BackgroundTasks, db: Session) -> dict:
+async def _reprocess_recording(
+    recording: Recording, background_tasks: BackgroundTasks, db: Session, family_id: str
+) -> dict:
     recording.transcript = None
     recording.raw_transcript = None
     recording.title = None
@@ -271,7 +300,7 @@ async def _reprocess_recording(recording: Recording, background_tasks: Backgroun
 
     await process_recording(recording.id)
     db.expire_all()
-    return recording_to_dict(get_recording_or_404(db, recording.id))
+    return recording_to_dict(get_recording_or_404(db, recording.id, family_id))
 
 
 @app.patch("/api/recordings/{recording_id}")
@@ -279,8 +308,11 @@ async def update_recording(
     recording_id: str,
     transcript: str = Form(...),
     db: Session = Depends(get_db),
+    caller: Caller = Depends(require_family),
 ):
-    recording = get_recording_or_404(db, recording_id)
+    recording = get_recording_or_404(db, recording_id, caller.family.id)
+    if caller.member.role != "editor":
+        raise HTTPException(403, "Only an editor can do that.")
     text = transcript.strip()
     if not text:
         raise HTTPException(400, "The transcript cannot be empty.")
@@ -325,27 +357,28 @@ def _clean_question(text: str) -> str:
     return question
 
 
-def _save_unanswered(db: Session, question: str, language_code: str | None) -> UnansweredQuestion:
+def _save_unanswered(db: Session, question: str, language_code: str | None, family_id: str) -> UnansweredQuestion:
     existing = db.scalars(
         select(UnansweredQuestion).where(
+            UnansweredQuestion.family_id == family_id,
             UnansweredQuestion.question_text == question,
             UnansweredQuestion.answered_recording_id.is_(None),
         )
     ).first()
     if existing:
         return existing
-    row = UnansweredQuestion(question_text=question, language_code=language_code)
+    row = UnansweredQuestion(family_id=family_id, question_text=question, language_code=language_code)
     db.add(row)
     db.commit()
     db.refresh(row)
     return row
 
 
-def _answer_question(db: Session, question: str, language_code: str | None) -> dict:
+def _answer_question(db: Session, question: str, language_code: str | None, family_id: str) -> dict:
     nearest = []
     chosen = None
     try:
-        nearest = candidate_chunks(db, question)
+        nearest = candidate_chunks(db, question, family_id)
         candidates = with_context(db, nearest[: settings.ask_rerank_candidates])
         picked = choose_chunk(
             question,
@@ -384,7 +417,7 @@ def _answer_question(db: Session, question: str, language_code: str | None) -> d
         )
 
     if chosen:
-        recording = get_recording_or_404(db, chosen.recording_id)
+        recording = get_recording_or_404(db, chosen.recording_id, family_id)
         context_before, context_after = shown_context(chosen)
         return {
             "status": "answered",
@@ -401,7 +434,7 @@ def _answer_question(db: Session, question: str, language_code: str | None) -> d
             },
         }
 
-    saved = _save_unanswered(db, question, language_code)
+    saved = _save_unanswered(db, question, language_code, family_id)
     return {
         "status": "not_told_yet",
         "question": question,
@@ -411,13 +444,13 @@ def _answer_question(db: Session, question: str, language_code: str | None) -> d
 
 @app.post("/api/ask")
 @limiter.limit(settings.save_rate_limit)
-async def ask_question(request: Request, db: Session = Depends(get_db)):
+async def ask_question(request: Request, db: Session = Depends(get_db), caller: Caller = Depends(require_family)):
     payload = await request.json()
     question = _clean_question(str(payload.get("question") or ""))
     language_code = payload.get("language_code") or "kok-IN"
     if language_code not in STAGE1_LANGUAGES:
         raise HTTPException(400, LANGUAGE_ERROR)
-    return await run_in_threadpool(_answer_question, db, question, language_code)
+    return await run_in_threadpool(_answer_question, db, question, language_code, caller.family.id)
 
 
 @app.post("/api/ask/spoken")
@@ -427,6 +460,7 @@ async def ask_spoken_question(
     file: UploadFile = File(...),
     language_code: str = Form("kok-IN"),
     db: Session = Depends(get_db),
+    caller: Caller = Depends(require_family),
 ):
     if language_code not in STAGE1_LANGUAGES:
         raise HTTPException(400, LANGUAGE_ERROR)
@@ -448,23 +482,32 @@ async def ask_spoken_question(
         language_code,
     )
     question = _clean_question(result.get("transcript") or "")
-    answer = await run_in_threadpool(_answer_question, db, question, language_code)
+    answer = await run_in_threadpool(_answer_question, db, question, language_code, caller.family.id)
     return {**answer, "heard": question}
 
 
 @app.get("/api/questions")
-def list_questions(db: Session = Depends(get_db)):
+def list_questions(db: Session = Depends(get_db), caller: Caller = Depends(require_family)):
     rows = db.scalars(
         select(UnansweredQuestion)
-        .where(UnansweredQuestion.answered_recording_id.is_(None))
+        .where(
+            UnansweredQuestion.family_id == caller.family.id,
+            UnansweredQuestion.answered_recording_id.is_(None),
+        )
         .order_by(UnansweredQuestion.created_at.desc())
     ).all()
     return [_question_to_dict(row) for row in rows]
 
 
 @app.delete("/api/recordings/{recording_id}")
-def delete_recording(recording_id: str, db: Session = Depends(get_db)):
-    recording = get_recording_or_404(db, recording_id)
+def delete_recording(
+    recording_id: str,
+    db: Session = Depends(get_db),
+    caller: Caller = Depends(require_family),
+):
+    recording = get_recording_or_404(db, recording_id, caller.family.id)
+    if caller.member.role != "editor":
+        raise HTTPException(403, "Only an editor can do that.")
     linked = db.scalars(
         select(UnansweredQuestion).where(UnansweredQuestion.answered_recording_id == recording.id)
     ).all()

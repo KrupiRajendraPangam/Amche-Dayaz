@@ -15,7 +15,7 @@ from sqlalchemy.engine import make_url
 # Set these before the app is imported: settings and the database engine are created on import.
 _TMP = Path(tempfile.mkdtemp(prefix="aamchem-tests-"))
 os.environ["SARVAM_API_KEY"] = "test-key"
-os.environ["EDIT_PASSCODE"] = "test-passcode"
+os.environ["INVITE_CODE_PEPPER"] = "test-invite-code-pepper-32-characters"
 if not os.environ.get("DATABASE_URL", "").startswith("postgresql"):
     os.environ["DATABASE_URL"] = "postgresql+psycopg://aamchem:aamchem@127.0.0.1:5432/aamchem"
 
@@ -43,8 +43,9 @@ os.environ["RECORDINGS_DIR"] = str(_TMP / "recordings")
 
 from app import sarvam_client  # noqa: E402
 from app.db import SessionLocal  # noqa: E402
-from app.main import limiter, settings  # noqa: E402
-from app.models import Recording, UnansweredQuestion  # noqa: E402
+from app.limits import limiter  # noqa: E402
+from app.main import settings  # noqa: E402
+from app.models import Family, FamilyMember, Recording, UnansweredQuestion  # noqa: E402
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -250,11 +251,31 @@ def clean_saved_recordings():
     with SessionLocal() as db:
         db.query(UnansweredQuestion).delete()
         db.query(Recording).delete()
+        db.query(FamilyMember).delete()
+        db.query(Family).delete()
         db.commit()
     if settings.recordings_dir.exists():
         for path in settings.recordings_dir.iterdir():
             if path.is_file():
                 path.unlink()
+
+
+@pytest.fixture(autouse=True)
+def family_book():
+    """Create a family and send its editor token on every request from the shared test client."""
+    from tests.test_api import client
+
+    client.headers.pop("X-Family-Token", None)
+    response = client.post("/api/families", json={"name": "Test family", "member_name": "Aai"})
+    assert response.status_code == 201, response.text
+    body = response.json()
+    client.headers["X-Family-Token"] = body["token"]
+    client.family_id = body["family_id"]
+    client.family_token = body["token"]
+    client.member_id = body["member"]["id"]
+    client.invite_code = body["invite_code"]
+    yield body
+    client.headers.pop("X-Family-Token", None)
 
 
 @pytest.fixture

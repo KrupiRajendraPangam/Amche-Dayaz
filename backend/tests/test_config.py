@@ -14,8 +14,14 @@ def test_missing_sarvam_key_fails_validation(monkeypatch):
         Settings(_env_file=None)
 
 
-def test_missing_edit_passcode_fails_validation(monkeypatch):
-    monkeypatch.delenv("EDIT_PASSCODE")
+def test_missing_invite_code_pepper_fails_validation(monkeypatch):
+    monkeypatch.delenv("INVITE_CODE_PEPPER")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+def test_short_invite_code_pepper_fails_validation(monkeypatch):
+    monkeypatch.setenv("INVITE_CODE_PEPPER", "too-short")
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
 

@@ -51,6 +51,7 @@ def test_live_transcribe_forwards_partial_and_final_text(monkeypatch):
     monkeypatch.setattr("app.live_stt.open_realtime_session", fake_open)
 
     with client.websocket_connect("/api/live-transcribe?language_code=mr-IN") as websocket:
+        websocket.send_json({"type": "auth", "token": client.family_token})
         assert websocket.receive_json() == {"type": "ready"}
         websocket.send_bytes(b"\x00\x00" * 1600)
         assert websocket.receive_json() == {"type": "partial", "text": "नम"}
@@ -64,6 +65,7 @@ def test_live_transcribe_forwards_partial_and_final_text(monkeypatch):
 
 def test_live_transcribe_rejects_an_unsupported_language():
     with client.websocket_connect("/api/live-transcribe?language_code=fr-FR") as websocket:
+        websocket.send_json({"type": "auth", "token": client.family_token})
         message = websocket.receive_json()
         assert message["type"] == "error"
         assert "language" in message["message"].lower()

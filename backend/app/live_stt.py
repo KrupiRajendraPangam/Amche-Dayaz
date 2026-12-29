@@ -49,6 +49,18 @@ async def proxy_live_transcription(websocket: WebSocket, language_code: str) -> 
     """Accept browser PCM frames and forward Saaras partial and final transcripts."""
     await websocket.accept()
 
+    from app.auth import websocket_caller
+
+    try:
+        first = await websocket.receive_json()
+    except Exception:
+        await websocket.close()
+        return
+    if first.get("type") != "auth" or websocket_caller(first.get("token")) is None:
+        await websocket.send_json({"type": "error", "message": "Please open your family book again."})
+        await websocket.close()
+        return
+
     if language_code not in LANGUAGES:
         await websocket.send_json({"type": "error", "message": "Please choose a language from the list."})
         await websocket.close()

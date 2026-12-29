@@ -4,6 +4,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FALLBACK_LAYOUT, highlightWords, markHighlight, measureStoryLayout, paginateText } from './bookPages.js'
+import RecordingAudio from './RecordingAudio.jsx'
 
 const SECTIONS = [
   { id: 'ritual', key: 'rituals' },
@@ -149,6 +150,7 @@ export default function FamilyBook({
   focusRecordingId = '',
   onFocused,
   focusHighlight = null,
+  canEdit = true,
 }) {
   const [highlight, setHighlight] = useState(focusHighlight)
   const [wide, setWide] = useState(isWideScreen)
@@ -448,9 +450,7 @@ export default function FamilyBook({
             </>
           )}
 
-          <audio controls src={story.audio_url} preload="metadata">
-            {t('cannotPlay')}
-          </audio>
+          <RecordingAudio src={story.audio_url} t={t} />
 
           {story.transcript_status === 'pending' && (
             <p className="status" role="status">
@@ -463,9 +463,11 @@ export default function FamilyBook({
               <p className="error" role="alert">
                 {t('wordsNotReady')}
               </p>
-              <button type="button" className="big-button" onClick={() => onRetry(story)} disabled={busy}>
-                {t('retryTranscript')}
-              </button>
+              {canEdit && (
+                <button type="button" className="big-button" onClick={() => onRetry(story)} disabled={busy}>
+                  {t('retryTranscript')}
+                </button>
+              )}
             </div>
           )}
 
@@ -532,7 +534,7 @@ export default function FamilyBook({
             </button>
           )}
 
-          {lastPart && story.transcript && !editing && (
+          {canEdit && lastPart && story.transcript && !editing && (
             <div className="stack-actions">
               <button
                 type="button"

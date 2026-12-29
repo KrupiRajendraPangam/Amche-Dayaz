@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-from app.models import Recording, UnansweredQuestion
+from app.models import Family, Recording, UnansweredQuestion
 from tests.conftest import BACKEND_DIR
 
 
@@ -38,8 +38,16 @@ def migrated_session():
     engine.dispose()
 
 
+def _family(session) -> Family:
+    family = Family(name="Test family", invite_code_hash="a" * 64)
+    session.add(family)
+    session.flush()
+    return family
+
+
 def test_recording_gets_uuid_and_pending_status(migrated_session):
     recording = Recording(
+        family_id=_family(migrated_session).id,
         teller_name="Aai",
         language_code="kok-IN",
         category="story",
@@ -59,7 +67,11 @@ def test_recording_gets_uuid_and_pending_status(migrated_session):
 
 
 def test_unanswered_question_gets_uuid_and_timestamp(migrated_session):
-    question = UnansweredQuestion(question_text="Gudi Padwa cha prasad kay asto?", language_code="kok-IN")
+    question = UnansweredQuestion(
+        family_id=_family(migrated_session).id,
+        question_text="Gudi Padwa cha prasad kay asto?",
+        language_code="kok-IN",
+    )
     migrated_session.add(question)
     migrated_session.flush()
 

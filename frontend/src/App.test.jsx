@@ -20,8 +20,31 @@ const savedStory = {
   audio_url: '/api/recordings/rec-1/audio',
 }
 
-function jsonResponse(body, ok = true) {
-  return { ok, json: async () => body }
+function jsonResponse(body, ok = true, status = ok ? 200 : 400) {
+  return {
+    ok,
+    status,
+    json: async () => body,
+    blob: async () => new Blob(['audio']),
+  }
+}
+
+const editorSession = {
+  token: 'editor-token',
+  familyId: 'fam-1',
+  familyName: 'Test family',
+  memberId: 'mem-1',
+  memberName: 'Aai',
+  role: 'editor',
+}
+
+function familyResponse() {
+  return jsonResponse({
+    family: { id: 'fam-1', name: 'Test family' },
+    members: [{ id: 'mem-1', name: 'Aai', role: 'editor' }],
+    me: { id: 'mem-1', name: 'Aai', role: 'editor' },
+    invite_code_expires_at: null,
+  })
 }
 
 async function openBookSection(name) {
@@ -36,9 +59,13 @@ async function openBookSection(name) {
 
 beforeEach(() => {
   window.localStorage.setItem('aamche-dayaz-language', 'en-IN')
+  window.localStorage.setItem('aamche-dayaz-family', JSON.stringify(editorSession))
+  URL.createObjectURL = vi.fn(() => 'blob:audio')
+  URL.revokeObjectURL = vi.fn()
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url) => {
+      if (String(url) === '/api/family') return familyResponse()
       if (String(url).startsWith('/api/recordings') && !String(url).includes('/audio')) {
         return jsonResponse([])
       }
@@ -57,6 +84,7 @@ afterEach(() => {
 describe('story screen', () => {
   it('asks for a language before the book opens', async () => {
     window.localStorage.removeItem('aamche-dayaz-language')
+    window.localStorage.removeItem('aamche-dayaz-family')
     render(<App />)
 
     expect(screen.getByRole('heading', { name: /which language do you want to use/i })).toBeTruthy()
@@ -70,7 +98,7 @@ describe('story screen', () => {
     expect(screen.getByRole('heading', { name: /तुम्हाला कोणती भाषा वापरायची आहे/ })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /पुढे जा/ }))
 
-    expect(await screen.findByRole('button', { name: /नवे पान रेकॉर्ड करा/ })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: /सुरुवात कशी करावी/ })).toBeTruthy()
     expect(window.localStorage.getItem('aamche-dayaz-language')).toBe('mr-IN')
   })
 
@@ -116,6 +144,7 @@ describe('story screen', () => {
 
   it('lists a saved story with its transcript and English translation', async () => {
     fetch.mockImplementation(async (url) => {
+      if (String(url) === '/api/family') return familyResponse()
       if (String(url) === '/api/recordings') return jsonResponse([savedStory])
       return jsonResponse({})
     })
@@ -131,6 +160,7 @@ describe('story screen', () => {
 
   it('shows an empty part when that category has no recordings', async () => {
     fetch.mockImplementation(async (url) => {
+      if (String(url) === '/api/family') return familyResponse()
       if (String(url) === '/api/recordings') return jsonResponse([savedStory])
       return jsonResponse({})
     })
@@ -142,6 +172,7 @@ describe('story screen', () => {
 
   it('saves an uploaded story after consent, without a passcode', async () => {
     fetch.mockImplementation(async (url, options) => {
+      if (String(url) === '/api/family') return familyResponse()
       if (options?.method === 'POST' && String(url) === '/api/recordings') return jsonResponse(savedStory)
       if (String(url) === '/api/recordings') return jsonResponse([savedStory])
       return jsonResponse([])
@@ -159,7 +190,7 @@ describe('story screen', () => {
 
     expect(await screen.findByText(/turn the page, then choose what you want to read/i)).toBeTruthy()
     const saveCall = fetch.mock.calls.find(([url, options]) => options?.method === 'POST' && String(url) === '/api/recordings')
-    expect(saveCall[1].headers).toBeUndefined()
+    expect(saveCall[1].headers.get('X-Family-Token')).toBe('editor-token')
     expect(saveCall[1].body.get('consent_given')).toBe('true')
     expect(saveCall[1].body.get('teller_name')).toBe('Aai')
     expect(saveCall[1].body.get('source')).toBe('upload')
@@ -167,6 +198,7 @@ describe('story screen', () => {
 
   it('reprocesses a saved story from the original audio', async () => {
     fetch.mockImplementation(async (url, options) => {
+      if (String(url) === '/api/family') return familyResponse()
       if (options?.method === 'POST' && String(url) === '/api/recordings/rec-1/reprocess') {
         return jsonResponse({ ...savedStory, transcript: 'पूर्ण गोष्ट', english_translation: 'Full story' })
       }
@@ -191,6 +223,7 @@ describe('story screen', () => {
 
   it('finds a saved recording for a typed question', async () => {
     fetch.mockImplementation(async (url) => {
+      if (String(url) === '/api/family') return familyResponse()
       if (String(url) === '/api/ask') {
         return jsonResponse({
           status: 'answered',
@@ -222,6 +255,7 @@ describe('story screen', () => {
     const passage = 'Then the fox found the river.'
     const story = { ...savedStory, transcript: `${intro}\n\n${passage}` }
     fetch.mockImplementation(async (url) => {
+      if (String(url) === '/api/family') return familyResponse()
       if (String(url) === '/api/ask') {
         return jsonResponse({
           status: 'answered',
@@ -261,6 +295,7 @@ describe('story screen', () => {
 
   it('keeps a question that has not been told yet', async () => {
     fetch.mockImplementation(async (url) => {
+      if (String(url) === '/api/family') return familyResponse()
       if (String(url) === '/api/ask') {
         return jsonResponse({
           status: 'not_told_yet',
@@ -287,6 +322,7 @@ describe('story screen', () => {
 
   it('asks before removing a saved page', async () => {
     fetch.mockImplementation(async (url, options) => {
+      if (String(url) === '/api/family') return familyResponse()
       if (options?.method === 'DELETE' && String(url) === '/api/recordings/rec-1') return jsonResponse({ status: 'deleted' })
       if (String(url) === '/api/recordings') {
         const removed = fetch.mock.calls.some(([, callOptions]) => callOptions?.method === 'DELETE')
@@ -304,6 +340,7 @@ describe('story screen', () => {
 
   it('shows the server error when saving fails', async () => {
     fetch.mockImplementation(async (url, options) => {
+      if (String(url) === '/api/family') return familyResponse()
       if (options?.method === 'POST') {
         return jsonResponse({ detail: 'Please confirm that the teller has agreed to this recording.' }, false)
       }

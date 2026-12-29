@@ -21,17 +21,21 @@ def save_story(
     consent_given="true",
     filename="story.wav",
     source="upload",
+    question_id=None,
 ):
+    data = {
+        "teller_name": teller_name,
+        "language_code": language_code,
+        "category": category,
+        "consent_given": consent_given,
+        "source": source,
+    }
+    if question_id:
+        data["question_id"] = question_id
     return client.post(
         SAVE,
         files={"file": (filename, wav_bytes(seconds), "audio/wav")},
-        data={
-            "teller_name": teller_name,
-            "language_code": language_code,
-            "category": category,
-            "consent_given": consent_given,
-            "source": source,
-        },
+        data=data,
     )
 
 

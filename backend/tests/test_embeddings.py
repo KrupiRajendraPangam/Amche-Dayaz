@@ -194,6 +194,17 @@ def test_unusable_refined_answer_keeps_the_passage(fake_client, answer):
     assert body["matched_chunk"]["text"] == saved["transcript"]
 
 
+def test_ask_search_stays_inside_the_family(fake_client):
+    saved = save_story().json()
+    other = client.post("/api/families", json={"name": "Other family", "member_name": "Pai"}).json()
+
+    with SessionLocal() as db:
+        found = embeddings.candidate_chunks(db, "What did Aai say?", other["family_id"])
+
+    assert all(match.recording_id != saved["id"] for match in found)
+    assert found == []
+
+
 def test_each_page_gets_a_turn_before_spare_places_are_filled(fake_client, monkeypatch):
     short_page = save_story(teller_name="Pai").json()["id"]
     long_page = _save_long(fake_client)["id"]
@@ -204,7 +215,7 @@ def test_each_page_gets_a_turn_before_spare_places_are_filled(fake_client, monke
             update(RecordingChunk).where(RecordingChunk.recording_id == short_page).values(embedding=_vector(0.0, 1.0))
         )
         db.commit()
-        found = embeddings.candidate_chunks(db, "lamp")
+        found = embeddings.candidate_chunks(db, "lamp", client.family_id)
 
     assert [match.recording_id for match in found[:3]] == [long_page, long_page, short_page]
     assert len(found) == 14
@@ -214,6 +225,7 @@ def test_ask_reranks_at_most_twelve_chunks(fake_client):
     with SessionLocal() as db:
         for index in range(14):
             recording = Recording(
+                family_id=client.family_id,
                 teller_name=f"Aai {index}",
                 language_code="kok-IN",
                 category="story",
