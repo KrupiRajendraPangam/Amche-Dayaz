@@ -7,6 +7,9 @@ skills-lock.json
 # Secrets
 .env
 
+# Translation cache from scripts/translate_i18n.py
+scripts/.i18n-cache.json
+
 # Private data: database and family recordings
 *.db
 *.db-journal
