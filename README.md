@@ -68,7 +68,7 @@ Sarvam is faked in the tests, so they need no API key and use no credits.
 ## Using the app
 
 1. Choose the language you want to use, then press **Continue**.
-2. On **How to get started**, create a family book or join with a 6-character invite code. The person who creates the book is an editor. Someone who joins starts as a listener, and an editor can promote them. If this browser already belonged to that family, joining again keeps the same person and role, and uses the name you type.
+2. On **How to get started**, create a family book or join with a 6-character invite code. The person who creates the book is an editor. Someone who joins starts as a listener, and an editor can promote them.
 3. If this computer already has an older book, run `docker compose exec backend python -m app.claim_family` and join with the code it prints. That code lasts one hour.
 4. Press **Record a new page**.
 5. Enter the teller's name, the language spoken, and whether the page is a ritual, culture, recipe, or story. Tick **The teller has agreed to be recorded**.
@@ -78,7 +78,7 @@ Sarvam is faked in the tests, so they need no API key and use no credits.
 9. Open the family book, choose Rituals, Culture, Recipes, or Stories, and turn the pages. Each page plays the elder's original audio. A long telling continues on the next page.
 10. On a saved page you can **Show English**. An editor can also **Change this page**, **Reprocess audio**, or **Remove this page**.
 
-Each family sees only its own book. The header shows **How it works** and **Settings**. The family name stays in **Settings**. Editors can share a new invite code, promote a listener, or remove a member. **Leave** signs this browser out. Joining again from the same browser keeps that person and their role.
+Each family sees only its own book. The header shows **How it works** and **Settings**. The family name stays in **Settings**. Editors can share a new invite code, promote a listener, or remove a member. **Leave** removes you from the family and signs this browser out. Joining again with the code makes you a new listener, and an editor can promote you. The only editor cannot leave while other members remain.
 
 Dictate cleans tellings of up to 1 hour. A longer recording is still saved, and the page keeps a transcript of the spoken words.
 

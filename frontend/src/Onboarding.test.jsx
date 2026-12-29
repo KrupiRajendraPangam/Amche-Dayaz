@@ -218,7 +218,42 @@ describe('family onboarding', () => {
     expect(listCall[1].headers.get('X-Family-Token')).toBe('new-token')
   })
 
-  it('comes back as the same editor after leaving and joining with a new name', async () => {
+  it('shows the new invite code after claiming a book with no members', async () => {
+    fetch.mockImplementation(async (url, options) => {
+      if (String(url) === '/api/families/join' && options?.method === 'POST') {
+        return jsonResponse({
+          family_id: 'fam-1',
+          family_name: 'Our family',
+          invite_code: 'NEW234',
+          member: { id: 'mem-1', name: 'Aai', role: 'editor' },
+          token: 'claim-token',
+        })
+      }
+      if (String(url) === '/api/family') {
+        return jsonResponse({
+          family: { id: 'fam-1', name: 'Our family' },
+          members: [{ id: 'mem-1', name: 'Aai', role: 'editor' }],
+          me: { id: 'mem-1', name: 'Aai', role: 'editor' },
+        })
+      }
+      if (String(url) === '/api/recordings') return jsonResponse([])
+      return jsonResponse({})
+    })
+    render(<App />)
+    await finishHelp()
+    await userEvent.click(screen.getByRole('button', { name: /join with a code/i }))
+    await userEvent.type(screen.getByLabelText(/invite code/i), 'abc234')
+    await userEvent.type(screen.getByLabelText(/your name/i), 'Aai')
+    await userEvent.click(screen.getByRole('button', { name: /join with a code/i }))
+
+    expect(await screen.findByText('NEW234')).toBeTruthy()
+    expect(decodeURIComponent(screen.getByRole('link', { name: /share on whatsapp/i }).href)).toContain('NEW234')
+    await userEvent.click(screen.getByRole('button', { name: /go to the book/i }))
+    expect(await screen.findByRole('button', { name: /record a new page/i })).toBeTruthy()
+    expect(JSON.parse(window.localStorage.getItem('aamche-dayaz-family')).token).toBe('claim-token')
+  })
+
+  it('leaves on the server before clearing the session, then rejoins as a new listener', async () => {
     window.localStorage.setItem(
       'aamche-dayaz-family',
       JSON.stringify({
@@ -230,23 +265,25 @@ describe('family onboarding', () => {
         role: 'editor',
       }),
     )
+    let me = { id: 'mem-1', name: 'Krupi', role: 'editor' }
+    let sessionWhileLeaving = null
     fetch.mockImplementation(async (url, options) => {
+      if (String(url) === '/api/family/me' && options?.method === 'DELETE') {
+        sessionWhileLeaving = window.localStorage.getItem('aamche-dayaz-family')
+        return jsonResponse({ status: 'left' })
+      }
       if (String(url) === '/api/families/join' && options?.method === 'POST') {
-        const token = options.headers?.get?.('X-Family-Token') || options.headers?.['X-Family-Token']
+        me = { id: 'mem-2', name: 'Krupi Pangam', role: 'listener' }
         return jsonResponse({
           family_id: 'fam-1',
           family_name: 'Pangam',
           invite_code: null,
-          member: { id: 'mem-1', name: 'Krupi Pangam', role: token === 'editor-token' ? 'editor' : 'listener' },
-          token: 'returned-token',
+          member: me,
+          token: 'new-token',
         })
       }
       if (String(url) === '/api/family') {
-        return jsonResponse({
-          family: { id: 'fam-1', name: 'Pangam' },
-          members: [{ id: 'mem-1', name: 'Krupi Pangam', role: 'editor' }],
-          me: { id: 'mem-1', name: 'Krupi Pangam', role: 'editor' },
-        })
+        return jsonResponse({ family: { id: 'fam-1', name: 'Pangam' }, members: [me], me })
       }
       if (String(url) === '/api/recordings') return jsonResponse([])
       return jsonResponse({})
@@ -255,16 +292,53 @@ describe('family onboarding', () => {
     await screen.findByRole('button', { name: /record a new page/i })
     await userEvent.click(screen.getByRole('button', { name: /^settings$/i }))
     await userEvent.click(screen.getByRole('button', { name: /^leave$/i }))
+
+    expect(await screen.findByRole('heading', { name: /how to get started/i })).toBeTruthy()
+    const leaveCall = fetch.mock.calls.find(([url]) => String(url) === '/api/family/me')
+    expect(leaveCall[1].headers.get('X-Family-Token')).toBe('editor-token')
+    expect(JSON.parse(sessionWhileLeaving).token).toBe('editor-token')
+    expect(JSON.stringify({ ...window.localStorage })).not.toContain('editor-token')
+
     await finishHelp()
     await userEvent.click(screen.getByRole('button', { name: /join with a code/i }))
     await userEvent.type(screen.getByLabelText(/invite code/i), 'abc234')
     await userEvent.type(screen.getByLabelText(/your name/i), 'Krupi Pangam')
     await userEvent.click(screen.getByRole('button', { name: /join with a code/i }))
 
-    expect(await screen.findByRole('button', { name: /record a new page/i })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Open the family book' })).toBeTruthy()
     const joinCall = fetch.mock.calls.find(([url]) => String(url) === '/api/families/join')
-    expect(joinCall[1].headers.get('X-Family-Token')).toBe('editor-token')
-    expect(JSON.parse(window.localStorage.getItem('aamche-dayaz-family')).role).toBe('editor')
+    expect(joinCall[1].headers.get('X-Family-Token')).toBeNull()
+    expect(JSON.parse(window.localStorage.getItem('aamche-dayaz-family')).role).toBe('listener')
+    expect(screen.queryByRole('button', { name: /record a new page/i })).toBeNull()
+  })
+
+  it('stays signed in and says why when leaving is refused', async () => {
+    window.localStorage.setItem(
+      'aamche-dayaz-family',
+      JSON.stringify({
+        token: 'editor-token',
+        familyId: 'fam-1',
+        familyName: 'Pangam',
+        memberId: 'mem-1',
+        memberName: 'Aai',
+        role: 'editor',
+      }),
+    )
+    const usual = fetch.getMockImplementation()
+    fetch.mockImplementation(async (url, options) => {
+      if (String(url) === '/api/family/me' && options?.method === 'DELETE') {
+        return jsonResponse({ detail: 'The family book needs at least one editor.' }, false, 400)
+      }
+      return usual(url, options)
+    })
+    render(<App />)
+    await screen.findByRole('button', { name: /record a new page/i })
+    await userEvent.click(screen.getByRole('button', { name: /^settings$/i }))
+    await userEvent.click(screen.getByRole('button', { name: /^leave$/i }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('at least one editor')
+    expect(screen.getByRole('button', { name: /^leave$/i }).disabled).toBe(false)
+    expect(JSON.parse(window.localStorage.getItem('aamche-dayaz-family')).token).toBe('editor-token')
   })
 
   it('returns to the help page when the family token is rejected', async () => {

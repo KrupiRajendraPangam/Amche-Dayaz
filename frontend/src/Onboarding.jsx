@@ -2,7 +2,7 @@
  * First-run help, and the screens for creating or joining a family book.
  */
 import { useState } from 'react'
-import { apiFetch, clearFamilyReturn, readFamilyReturn, saveFamilySession, sessionFromResponse } from './family.js'
+import { apiFetch, saveFamilySession, sessionFromResponse } from './family.js'
 
 const RTL = new Set(['ur', 'ks', 'sd'])
 
@@ -95,13 +95,47 @@ async function readFailure(response, t) {
   return data.detail || t('tryAgain')
 }
 
+/** Show a new invite code once, straight after creating or claiming a book. */
+function NewInviteCode({ t, languageId, family, onDone }) {
+  const [copied, setCopied] = useState(false)
+  const share = t('shareCode', { code: family.invite_code, family: family.family_name })
+  return (
+    <section className="onboarding" {...pageProps(languageId)}>
+      <h1>{t('yourInviteCode')}</h1>
+      <p>{t('shareThisCode')}</p>
+      <p className="invite-code">{family.invite_code}</p>
+      <div className="stack-actions">
+        <button
+          type="button"
+          className="big-button secondary"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(family.invite_code)
+              setCopied(true)
+            } catch {
+              setCopied(false)
+            }
+          }}
+        >
+          {copied ? t('copied') : t('copyCode')}
+        </button>
+        <a className="big-button secondary" href={`https://wa.me/?text=${encodeURIComponent(share)}`}>
+          {t('shareWhatsApp')}
+        </a>
+        <button type="button" className="big-button" onClick={() => onDone(sessionFromResponse(family))}>
+          {t('goHome')}
+        </button>
+      </div>
+    </section>
+  )
+}
+
 export function CreateFamily({ t, languageId, onCreated, onBack }) {
   const [familyName, setFamilyName] = useState('')
   const [memberName, setMemberName] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [created, setCreated] = useState(null)
-  const [copied, setCopied] = useState(false)
 
   async function submit(event) {
     event.preventDefault()
@@ -124,38 +158,7 @@ export function CreateFamily({ t, languageId, onCreated, onBack }) {
     }
   }
 
-  if (created) {
-    const share = t('shareCode', { code: created.invite_code, family: created.family_name })
-    return (
-      <section className="onboarding" {...pageProps(languageId)}>
-        <h1>{t('yourInviteCode')}</h1>
-        <p>{t('shareThisCode')}</p>
-        <p className="invite-code">{created.invite_code}</p>
-        <div className="stack-actions">
-          <button
-            type="button"
-            className="big-button secondary"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(created.invite_code)
-                setCopied(true)
-              } catch {
-                setCopied(false)
-              }
-            }}
-          >
-            {copied ? t('copied') : t('copyCode')}
-          </button>
-          <a className="big-button secondary" href={`https://wa.me/?text=${encodeURIComponent(share)}`}>
-            {t('shareWhatsApp')}
-          </a>
-          <button type="button" className="big-button" onClick={() => onCreated(sessionFromResponse(created))}>
-            {t('goHome')}
-          </button>
-        </div>
-      </section>
-    )
-  }
+  if (created) return <NewInviteCode t={t} languageId={languageId} family={created} onDone={onCreated} />
 
   return (
     <section className="onboarding" {...pageProps(languageId)}>
@@ -190,32 +193,33 @@ export function JoinFamily({ t, languageId, onJoined, onBack }) {
   const [memberName, setMemberName] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [claimed, setClaimed] = useState(null)
 
   async function submit(event) {
     event.preventDefault()
     setBusy(true)
     setError('')
     try {
-      const previous = readFamilyReturn()
-      const headers = { 'Content-Type': 'application/json' }
-      if (previous?.token) headers['X-Family-Token'] = previous.token
       const response = await apiFetch('/api/families/join', {
         method: 'POST',
-        headers,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ invite_code: inviteCode, member_name: memberName, role: 'listener' }),
       })
       if (!response.ok) throw new Error(await readFailure(response, t))
       const body = await response.json()
       const session = sessionFromResponse(body)
       saveFamilySession(session)
-      clearFamilyReturn()
-      onJoined(session)
+      // Only the first person in an empty book gets a code back, because theirs was just replaced.
+      if (body.invite_code) setClaimed(body)
+      else onJoined(session)
     } catch (err) {
       setError(err.message === 'Failed to fetch' ? t('cannotReach') : err.message)
     } finally {
       setBusy(false)
     }
   }
+
+  if (claimed) return <NewInviteCode t={t} languageId={languageId} family={claimed} onDone={onJoined} />
 
   return (
     <section className="onboarding" {...pageProps(languageId)}>

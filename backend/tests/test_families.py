@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.claim_family import claim_default_family
 from app.db import SessionLocal
+from app.limits import limiter
 from app.models import Family, FamilyMember
 from tests.test_api import client
 from tests.test_recordings_api import save_story
@@ -31,29 +32,69 @@ def test_create_returns_a_working_token(family_book):
     assert body["members"] == [{"id": family_book["member"]["id"], "name": "Aai", "role": "editor"}]
 
 
-def test_rejoining_from_the_same_browser_keeps_the_member_and_role(family_book):
-    member_id = family_book["member"]["id"]
-    old_token = family_book["token"]
+def test_create_is_rate_limited():
+    # The shared fixture has already created one family in this minute.
+    limiter.reset()
+    statuses = [
+        client.post("/api/families", json={"name": f"Family {index}", "member_name": "Pai"}).status_code
+        for index in range(11)
+    ]
 
+    assert statuses[:10] == [201] * 10
+    assert statuses[10] == 429
+
+
+def test_leaving_revokes_the_token_and_rejoining_makes_a_new_listener(family_book):
+    old_token = family_book["token"]
+    second_editor = client.post(
+        "/api/families/join",
+        json={"invite_code": family_book["invite_code"], "member_name": "Pai", "role": "editor"},
+    ).json()
+
+    left = client.delete("/api/family/me")
+
+    assert left.status_code == 200
+    assert left.json() == {"status": "left"}
+    assert client.get("/api/family").status_code == 401
+
+    # The old token is still sent here, and must not bring the old member or role back.
     rejoined = client.post(
         "/api/families/join",
-        json={"invite_code": family_book["invite_code"], "member_name": "Krupi Pangam"},
+        json={"invite_code": family_book["invite_code"], "member_name": "Aai"},
     )
-
     assert rejoined.status_code == 200
     body = rejoined.json()
-    assert body["member"]["id"] == member_id
-    assert body["member"]["name"] == "Krupi Pangam"
-    assert body["member"]["role"] == "editor"
+    assert body["member"]["id"] != family_book["member"]["id"]
+    assert body["member"]["role"] == "listener"
     assert body["token"] != old_token
-    _as(body["token"])
-    family = client.get("/api/family").json()
-    assert family["members"] == [{"id": member_id, "name": "Krupi Pangam", "role": "editor"}]
 
-    _as(old_token)
-    assert client.get("/api/family").status_code == 401
+    _as(second_editor["token"])
+    names = [(member["name"], member["role"]) for member in client.get("/api/family").json()["members"]]
+    assert sorted(names) == [("Aai", "listener"), ("Pai", "editor")]
+    promoted = client.patch(f"/api/family/members/{body['member']['id']}", json={"role": "editor"})
+    assert promoted.status_code == 200
     _as(body["token"])
     assert client.get("/api/family").json()["me"]["role"] == "editor"
+
+
+def test_the_only_editor_can_leave_only_when_nobody_else_remains(family_book):
+    listener = client.post(
+        "/api/families/join",
+        json={"invite_code": family_book["invite_code"], "member_name": "Kaki"},
+    ).json()
+
+    refused = client.delete("/api/family/me")
+    assert refused.status_code == 400
+    assert "at least one editor" in refused.json()["detail"]
+    assert client.get("/api/family").status_code == 200
+
+    _as(listener["token"])
+    assert client.delete("/api/family/me").status_code == 200
+    assert client.get("/api/family").status_code == 401
+
+    _as(family_book["token"])
+    assert client.delete("/api/family/me").status_code == 200
+    assert client.get("/api/family").status_code == 401
 
 
 def test_join_with_the_code_returns_a_listener_token():
@@ -263,6 +304,14 @@ def test_claim_code_lets_the_first_person_become_editor():
     assert joined.json()["family_id"] == family_id
     again = client.post("/api/families/join", json={"invite_code": code, "member_name": "Pai"})
     assert again.status_code == 404
+
+    new_code = joined.json()["invite_code"]
+    assert new_code and new_code != code
+    second = client.post("/api/families/join", json={"invite_code": new_code, "member_name": "Pai"})
+    assert second.status_code == 200
+    assert second.json()["family_id"] == family_id
+    assert second.json()["member"]["role"] == "listener"
+    assert second.json()["invite_code"] is None
 
 
 def test_joining_as_editor_needs_an_editor_token():

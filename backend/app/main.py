@@ -16,8 +16,8 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
 
-from app.audio import audio_duration_seconds, check_upload_type, read_limited
-from app.auth import Caller, require_editor, require_family
+from app.audio import audio_duration_seconds, check_upload_type, read_limited, requested_range
+from app.auth import Caller, require_audio_access, require_editor, require_family, sign_audio_link
 from app.config import get_settings
 from app.db import get_db
 from app.families import router as families_router
@@ -165,21 +165,41 @@ def get_recording(recording_id: str, db: Session = Depends(get_db), caller: Call
     return recording_to_dict(recording)
 
 
-@app.get("/api/recordings/{recording_id}/audio")
-def get_recording_audio(
+@app.get("/api/recordings/{recording_id}/audio-link")
+def get_recording_audio_link(
     recording_id: str,
     db: Session = Depends(get_db),
     caller: Caller = Depends(require_family),
+):
+    found = db.scalar(
+        select(Recording.id).where(Recording.id == recording_id, Recording.family_id == caller.family.id)
+    )
+    if found is None:
+        raise HTTPException(404, "That recording was not found.")
+    return {"url": f"/api/recordings/{found}/audio?t={sign_audio_link(found, caller.member.id)}"}
+
+
+@app.get("/api/recordings/{recording_id}/audio")
+def get_recording_audio(
+    request: Request,
+    recording_id: str,
+    db: Session = Depends(get_db),
+    caller: Caller = Depends(require_audio_access),
 ):
     recording = get_recording_or_404(db, recording_id, caller.family.id)
     data = recording_audio_bytes(recording)
     if not data:
         raise HTTPException(404, "The audio file for this recording is missing.")
-    return Response(
-        content=data,
-        media_type=recording.audio_mime,
-        headers={"Content-Disposition": f'inline; filename="{recording.audio_filename}"'},
-    )
+    headers = {
+        "Content-Disposition": f'inline; filename="{recording.audio_filename}"',
+        "Accept-Ranges": "bytes",
+    }
+    part = requested_range(request.headers.get("range"), len(data))
+    if part is None:
+        return Response(content=data, media_type=recording.audio_mime, headers=headers)
+    start, end = part
+    headers["Content-Range"] = f"bytes {start}-{end}/{len(data)}"
+    return Response(content=data[start : end + 1], status_code=206, media_type=recording.audio_mime, headers=headers)
 
 
 @app.post("/api/recordings", status_code=201)
@@ -324,9 +344,12 @@ async def update_recording(
     db.commit()
 
     try:
-        recording.english_translation = await run_in_threadpool(
-            translate_to_english, text, recording.language_code
-        )
+        if recording.language_code == "en-IN":
+            recording.english_translation = text
+        else:
+            recording.english_translation = await run_in_threadpool(
+                translate_to_english, text, recording.language_code
+            )
         recording.transcript_status = "ready"
         store_recording_embedding(recording)
     except HTTPException:

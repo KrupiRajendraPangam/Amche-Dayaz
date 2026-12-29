@@ -17,9 +17,13 @@ from tests.test_recordings_api import save_story
 
 REAL_EMBED_TEXTS = sarvam_client.embed_texts
 
+LAST_PARAGRAPH = (
+    "At the very end, grandmother hid the brass lamp inside the old well. "
+    "She told only her eldest daughter, who kept the secret until the whole family came home for the feast."
+)
 LONG_STORY = "\n\n".join(
     " ".join(f"The family walked to the river on day {part}-{step}." for step in range(8)) for part in range(12)
-) + "\n\nAt the very end, grandmother hid the brass lamp inside the old well."
+) + f"\n\n{LAST_PARAGRAPH}"
 
 
 def _chunks(recording_id: str) -> list[RecordingChunk]:
@@ -141,7 +145,7 @@ def test_ask_returns_the_answering_chunk_from_the_end_of_a_long_story(fake_clien
     assert matched["char_start"] == last.char_start
     assert matched["char_end"] == last.char_end
     assert matched["context_after"] is None
-    assert matched["text"] == "At the very end, grandmother hid the brass lamp inside the old well."
+    assert matched["text"] == LAST_PARAGRAPH
     assert 0 < len(matched["context_before"]) <= 100
     assert saved["transcript"][: last.char_start].rstrip().endswith(matched["context_before"])
 

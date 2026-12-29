@@ -29,14 +29,12 @@ function renderAnswer(extra = {}) {
 }
 
 beforeEach(() => {
-  URL.createObjectURL = vi.fn(() => 'blob:audio')
-  URL.revokeObjectURL = vi.fn()
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => ({
       ok: true,
       status: 200,
-      blob: async () => new Blob(['audio']),
+      json: async () => ({ url: '/api/recordings/rec-1/audio?t=signed' }),
     })),
   )
 })

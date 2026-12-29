@@ -261,8 +261,11 @@ def clean_saved_recordings():
 
 
 @pytest.fixture(autouse=True)
-def family_book():
-    """Create a family and send its editor token on every request from the shared test client."""
+def family_book(reset_rate_limiter):
+    """Create a family and send its editor token on every request from the shared test client.
+
+    Creating a family is rate limited, so the limiter has to be reset first.
+    """
     from tests.test_api import client
 
     client.headers.pop("X-Family-Token", None)

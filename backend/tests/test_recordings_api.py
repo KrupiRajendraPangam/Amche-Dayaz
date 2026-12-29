@@ -187,6 +187,21 @@ def test_editing_the_transcript_updates_the_english_translation(fake_client):
     assert fake_client.text.calls[-1]["input"] == "दुरुस्त मजकूर"
 
 
+def test_editing_an_english_page_does_not_translate_it(fake_client):
+    recording_id = save_story(language_code="en-IN").json()["id"]
+    calls_before = list(fake_client.text.calls)
+
+    response = client.patch(
+        f"/api/recordings/{recording_id}",
+        data={"transcript": "We made sweets for the feast."},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["english_translation"] == "We made sweets for the feast."
+    assert response.json()["transcript_status"] == "ready"
+    assert fake_client.text.calls == calls_before
+
+
 def test_edit_works_without_a_passcode(fake_client):
     recording_id = save_story().json()["id"]
     response = client.patch(f"/api/recordings/{recording_id}", data={"transcript": "नवीन"})

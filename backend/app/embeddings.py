@@ -45,7 +45,9 @@ def question_query_text(question: str) -> str:
 
 def _chunks_for(transcript: str) -> list[Chunk]:
     settings = get_settings()
-    return chunk_transcript(transcript, settings.chunk_chars, settings.chunk_overlap_sentences)
+    return chunk_transcript(
+        transcript, settings.chunk_chars, settings.chunk_overlap_sentences, settings.chunk_min_chars
+    )
 
 
 def _embed_in_batches(texts: list[str]) -> list[list[float]]:

@@ -1,5 +1,5 @@
 /**
- * Family members, roles, a new invite code, and leaving this device.
+ * Family members, roles, a new invite code, and leaving the family.
  */
 import { useEffect, useState } from 'react'
 import { apiFetch } from './family.js'
@@ -108,6 +108,18 @@ export default function FamilySettings({ t, session, onSession, onLeave, onClose
     setInviteCode(body.invite_code)
   }
 
+  async function leave() {
+    setBusy(true)
+    setError('')
+    try {
+      await onLeave()
+    } catch (err) {
+      setError(err.message === 'Failed to fetch' ? t('cannotReach') : err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <section className="family-settings card">
       <h2>{t('familySettings')}</h2>
@@ -164,7 +176,7 @@ export default function FamilySettings({ t, session, onSession, onLeave, onClose
         </div>
       )}
       <div className="stack-actions">
-        <button type="button" className="big-button" onClick={onLeave}>
+        <button type="button" className="big-button" onClick={leave} disabled={busy}>
           {t('leaveFamily')}
         </button>
         <button type="button" className="big-button secondary" onClick={onClose}>

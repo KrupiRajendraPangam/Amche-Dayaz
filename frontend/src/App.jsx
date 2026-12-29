@@ -15,7 +15,6 @@ import {
   clearFamilySession,
   onUnauthorized,
   readFamilySession,
-  rememberFamilyReturn,
   saveFamilySession,
 } from './family.js'
 import { LANGUAGES, languageByCode, readSavedLanguage, saveLanguage } from './languages.js'
@@ -385,8 +384,11 @@ function App() {
     setScreen('home')
   }
 
-  function leaveFamily() {
-    rememberFamilyReturn(family)
+  async function leaveFamily() {
+    const response = await apiFetch('/api/family/me', { method: 'DELETE' })
+    // A rejected token has already cleared the session in apiFetch.
+    if (response.status === 401) return
+    if (!response.ok) throw new Error(await readError(response))
     clearFamilySession()
     setFamily(null)
     setOnboarding('help')

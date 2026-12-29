@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import secrets
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -18,6 +19,8 @@ from app.models import Family, FamilyMember
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_LENGTH = 6
 ROLES = {"editor", "listener"}
+# Longer than the longest recording (2 hours), because the player keeps asking for parts of the file.
+AUDIO_LINK_SECONDS = 3 * 60 * 60
 
 SIGN_IN_AGAIN = "Please open your family book again."
 EDITOR_ONLY = "Only an editor can do that."
@@ -100,6 +103,46 @@ def require_family(
 def require_editor(caller: Caller = Depends(require_family)) -> Caller:
     if caller.member.role != "editor":
         raise HTTPException(403, EDITOR_ONLY)
+    return caller
+
+
+def _audio_signature(recording_id: str, member_id: str, expires: str) -> str:
+    pepper = get_settings().invite_code_pepper.encode()
+    message = f"audio:{recording_id}:{member_id}:{expires}"
+    return hmac.new(pepper, message.encode(), hashlib.sha256).hexdigest()
+
+
+def sign_audio_link(recording_id: str, member_id: str) -> str:
+    """Return a short-lived value that lets one member play one recording without the family token."""
+    expires = str(int(time.time()) + AUDIO_LINK_SECONDS)
+    return f"{member_id}.{expires}.{_audio_signature(recording_id, member_id, expires)}"
+
+
+def caller_from_audio_link(db: Session, recording_id: str, signed: str | None) -> Caller | None:
+    parts = (signed or "").split(".")
+    if len(parts) != 3:
+        return None
+    member_id, expires, signature = parts
+    expected = _audio_signature(recording_id, member_id, expires)
+    if not hmac.compare_digest(signature.encode(), expected.encode()) or int(expires) <= time.time():
+        return None
+    member = db.get(FamilyMember, member_id)
+    if member is None or member.revoked_at is not None:
+        return None
+    family = db.get(Family, member.family_id)
+    return Caller(family, member) if family else None
+
+
+def require_audio_access(
+    recording_id: str,
+    t: str | None = None,
+    x_family_token: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> Caller:
+    """Accept the family token, or the signed link an <audio> element uses because it cannot send headers."""
+    caller = caller_from_token(db, x_family_token) or caller_from_audio_link(db, recording_id, t)
+    if caller is None:
+        raise HTTPException(401, SIGN_IN_AGAIN)
     return caller
 
 

@@ -28,9 +28,10 @@ class Settings(BaseSettings):
     transcribe_rate_limit: str = "10/minute"
     save_rate_limit: str = "10/minute"
 
-    # Ask retrieval: longest paragraph kept whole, overlap inside split paragraphs,
-    # and how many chunks each stage keeps.
+    # Ask retrieval: longest paragraph kept whole, shortest paragraph that stands alone,
+    # overlap inside split paragraphs, and how many chunks each stage keeps.
     chunk_chars: int = 800
+    chunk_min_chars: int = 150
     chunk_overlap_sentences: int = 1
     ask_vector_candidates: int = 24
     ask_rerank_candidates: int = 12

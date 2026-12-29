@@ -2,7 +2,6 @@
  * Family session storage and API calls that send the family token.
  */
 export const FAMILY_STORE = 'aamche-dayaz-family'
-export const FAMILY_RETURN_STORE = 'aamche-dayaz-family-return'
 
 let unauthorizedHandler = null
 
@@ -30,31 +29,6 @@ export function saveFamilySession(session) {
 export function clearFamilySession() {
   try {
     window.localStorage?.removeItem(FAMILY_STORE)
-  } catch {
-    // Nothing else to clear.
-  }
-}
-
-export function readFamilyReturn() {
-  try {
-    const saved = JSON.parse(window.localStorage?.getItem(FAMILY_RETURN_STORE) || 'null')
-    return saved?.token ? saved : null
-  } catch {
-    return null
-  }
-}
-
-export function rememberFamilyReturn(session) {
-  try {
-    if (session?.token) window.localStorage?.setItem(FAMILY_RETURN_STORE, JSON.stringify(session))
-  } catch {
-    // Rejoining still works as a new member if the browser cannot store the earlier session.
-  }
-}
-
-export function clearFamilyReturn() {
-  try {
-    window.localStorage?.removeItem(FAMILY_RETURN_STORE)
   } catch {
     // Nothing else to clear.
   }

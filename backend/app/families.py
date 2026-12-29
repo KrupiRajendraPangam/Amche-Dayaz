@@ -94,7 +94,8 @@ def _editor_count(db: Session, family_id: str) -> int:
 
 
 @router.post("/api/families", status_code=201)
-def create_family(payload: CreateFamily, db: Session = Depends(get_db)):
+@limiter.limit("10/minute")
+def create_family(request: Request, payload: CreateFamily, db: Session = Depends(get_db)):
     name = _clean_name(payload.name, "Please enter a family name.")
     member_name = _clean_name(payload.member_name, "Please enter your name.")
     code, code_hash = new_invite_code(db)
@@ -134,25 +135,18 @@ def join_family(
         if caller is None or caller.family.id != family.id or caller.member.role != "editor":
             raise HTTPException(403, "Only an editor of this family can add another editor.")
         role = "editor"
-    elif caller is not None and caller.family.id == family.id and caller.member.revoked_at is None:
-        # This browser already belongs to the family. Coming back keeps the same person and role.
-        member = db.get(FamilyMember, caller.member.id)
-        token, token_hash = new_member_token()
-        member.name = member_name
-        member.token_hash = token_hash
-        db.commit()
-        db.refresh(member)
-        return _session_dict(family, member, token, None)
 
     token, token_hash = new_member_token()
     member = FamilyMember(family_id=family.id, name=member_name, role=role, token_hash=token_hash)
     db.add(member)
-    if role == "editor" and not members:
-        _, family.invite_code_hash = new_invite_code(db)
+    new_code = None
+    if not members:
+        # The code just used stops working, so the new editor needs its replacement to share.
+        new_code, family.invite_code_hash = new_invite_code(db)
         family.invite_code_expires_at = None
     db.commit()
     db.refresh(member)
-    return _session_dict(family, member, token, None)
+    return _session_dict(family, member, token, new_code)
 
 
 @router.get("/api/family")
@@ -205,6 +199,22 @@ def _locked_member(db: Session, caller: Caller, member_id: str) -> FamilyMember:
     if member is None or member.family_id != caller.family.id or member.revoked_at is not None:
         raise HTTPException(404, "That family member was not found.")
     return member
+
+
+@router.delete("/api/family/me")
+def leave_family(caller: Caller = Depends(require_family), db: Session = Depends(get_db)):
+    member = _locked_member(db, caller, caller.member.id)
+    # The role may have changed while this request waited for the lock.
+    db.refresh(member)
+    if (
+        member.role == "editor"
+        and _editor_count(db, caller.family.id) <= 1
+        and len(_active_members(db, caller.family.id)) > 1
+    ):
+        raise HTTPException(400, "The family book needs at least one editor.")
+    member.revoked_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"status": "left"}
 
 
 @router.patch("/api/family/members/{member_id}")
