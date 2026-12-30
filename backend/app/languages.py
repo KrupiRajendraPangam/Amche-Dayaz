@@ -81,6 +81,56 @@ VOICE_CLONE_LANGUAGES = {
     "te-IN",
 }
 
+# Sarvam transliteration covers every voice language except Assamese.
+TRANSLITERATE_LANGUAGES = VOICE_CLONE_LANGUAGES - {"as-IN"}
+
+# Unicode blocks of the native scripts.
+_VOICE_SCRIPTS = (
+    (0x0900, 0x097F, ("hi-IN", "mr-IN")),
+    (0x0980, 0x09FF, ("bn-IN", "as-IN")),
+    (0x0A00, 0x0A7F, ("pa-IN",)),
+    (0x0A80, 0x0AFF, ("gu-IN",)),
+    (0x0B00, 0x0B7F, ("od-IN",)),
+    (0x0B80, 0x0BFF, ("ta-IN",)),
+    (0x0C00, 0x0C7F, ("te-IN",)),
+    (0x0C80, 0x0CFF, ("kn-IN",)),
+    (0x0D00, 0x0D7F, ("ml-IN",)),
+)
+
+
+def script_languages(text: str) -> tuple[str, ...]:
+    """Return the voice languages written in the text's main Indian script, or () for Latin text."""
+    counts: dict[tuple[str, ...], int] = {}
+    latin_words = 0
+    for word in text.split():
+        script = None
+        for char in word:
+            code = ord(char)
+            # The danda marks are shared by several scripts.
+            if code in (0x0964, 0x0965):
+                continue
+            script = next((langs for low, high, langs in _VOICE_SCRIPTS if low <= code <= high), None)
+            if script:
+                break
+        if script:
+            counts[script] = counts.get(script, 0) + 1
+        elif any("a" <= char.lower() <= "z" for char in word):
+            latin_words += 1
+    if not counts:
+        return ()
+    script = max(counts, key=counts.get)
+    # Mixed sentences often carry several English words, so a quarter in an Indian script is enough.
+    if counts[script] * 3 < latin_words:
+        return ()
+    return script
+
+
+def in_voice_script(text: str, language_code: str) -> bool:
+    """Whether the text is written in the script this voice language is spoken from."""
+    script = script_languages(text)
+    return not script if language_code == "en-IN" else language_code in script
+
+
 # One short sentence spoken in the cloned voice before the family accepts it.
 VOICE_PREVIEW_LINES = {
     "as-IN": "নমস্কাৰ, মই সাজু আছোঁ।",

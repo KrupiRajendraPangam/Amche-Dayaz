@@ -23,8 +23,8 @@ def _create(fake_client, **overrides):
     return client.post("/api/voice-profiles", files=_clip(), data=data)
 
 
-def _ready(fake_client):
-    created = _create(fake_client)
+def _ready(fake_client, language_code="mr-IN"):
+    created = _create(fake_client, language_code=language_code)
     assert created.status_code == 201, created.text
     profile_id = created.json()["id"]
     detail = client.get(f"/api/voice-profiles/{profile_id}").json()
@@ -158,7 +158,7 @@ def test_retry_replaces_the_voice_and_chunks_on_the_same_profile(fake_client):
 
 
 def test_chat_returns_reply_and_audio(fake_client):
-    profile_id = _ready(fake_client)
+    profile_id = _ready(fake_client, "en-IN")
     fake_client.chat.voice_reply = "Yes, I am here."
 
     response = client.post(
@@ -181,7 +181,7 @@ def test_chat_returns_reply_and_audio(fake_client):
 
 
 def test_typed_voice_messages_are_rate_limited(fake_client):
-    profile_id = _ready(fake_client)
+    profile_id = _ready(fake_client, "en-IN")
     fake_client.chat.voice_reply = "Yes, I am here."
 
     statuses = [
@@ -197,7 +197,7 @@ def test_typed_voice_messages_are_rate_limited(fake_client):
 
 
 def test_greeting_is_answered_as_conversation(fake_client):
-    profile_id = _ready(fake_client)
+    profile_id = _ready(fake_client, "en-IN")
     fake_client.chat.voice_reply = "Hello. I am glad you called."
 
     response = client.post(
@@ -337,7 +337,7 @@ def test_voice_prompt_includes_name_member_relation_and_language(fake_client):
     assert "Aai" in system
     assert "You are their mother." in system
     assert "Speak the way a mother speaks to Aai" in system
-    assert "same language as the latest message" in system
+    assert "Always reply in Marathi" in system
 
 
 def test_voice_prompt_omits_the_relation_when_it_is_empty(fake_client):
@@ -357,7 +357,7 @@ def test_voice_prompt_omits_the_relation_when_it_is_empty(fake_client):
 
 
 def test_spoken_message_is_transcribed_then_answered(fake_client):
-    profile_id = _ready(fake_client)
+    profile_id = _ready(fake_client, "en-IN")
     fake_client.speech_to_text.response.transcript = "Hello"
     fake_client.speech_to_text.response.language_code = "en-IN"
     fake_client.chat.voice_reply = "Hello. How are you?"
@@ -376,6 +376,106 @@ def test_spoken_message_is_transcribed_then_answered(fake_client):
     detail = client.get(f"/api/voice-profiles/{profile_id}").json()
     assert detail["messages"][0]["text"] == "Hello"
     assert detail["messages"][1]["text"] == "Hello. How are you?"
+
+
+def _send(profile_id, text="tu kashi aahes", language_code="en-IN"):
+    response = client.post(
+        f"/api/voice-profiles/{profile_id}/messages",
+        json={"text": text, "language_code": language_code},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_typed_reply_uses_the_voice_language(fake_client):
+    profile_id = _ready(fake_client)
+    fake_client.chat.voice_reply = "मी ठीक आहे."
+
+    _send(profile_id, "How are you?", "en-IN")
+
+    assert "Always reply in Marathi" in _chat_system(fake_client)
+    assert "native script" in _chat_system(fake_client)
+    assert len(fake_client.chat.calls) == 1
+    assert fake_client.voice_cloning.convert_calls[-1]["language_code"] == "mr-IN"
+
+
+def test_spoken_message_uses_the_voice_language(fake_client):
+    profile_id = _ready(fake_client)
+    fake_client.speech_to_text.response.language_code = "en-IN"
+    fake_client.chat.voice_reply = "मी ठीक आहे."
+
+    response = client.post(
+        f"/api/voice-profiles/{profile_id}/messages/spoken",
+        files={"file": ("message.wav", wav_bytes(3), "audio/wav")},
+        data={"language_code": "en-IN"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert fake_client.speech_to_text.calls[-1]["language_code"] == "mr-IN"
+    assert "Always reply in Marathi" in _chat_system(fake_client)
+    assert fake_client.voice_cloning.convert_calls[-1]["language_code"] == "mr-IN"
+
+
+def test_reply_in_the_wrong_script_is_asked_again(fake_client):
+    profile_id = _ready(fake_client)
+    fake_client.chat.voice_replies = ["I am fine.", "मी ठीक आहे."]
+
+    assert _send(profile_id)["reply_text"] == "मी ठीक आहे."
+    assert len(fake_client.chat.calls) == 2
+    assert fake_client.text.transliterate_calls == []
+
+
+def test_english_voice_asks_again_for_another_script(fake_client):
+    profile_id = _ready(fake_client, "en-IN")
+    fake_client.chat.voice_replies = ["मी ठीक आहे.", "I am fine."]
+
+    assert _send(profile_id, "तू कशी आहेस?", "mr-IN")["reply_text"] == "I am fine."
+    assert "Always reply in English" in _chat_system(fake_client)
+    assert fake_client.voice_cloning.convert_calls[-1]["language_code"] == "en-IN"
+
+
+def test_name_left_in_english_letters_is_converted_once(fake_client):
+    profile_id = _ready(fake_client)
+    fake_client.text.transliterations["Aai"] = "आई"
+    fake_client.chat.voice_reply = "Aai, मी ठीक आहे."
+
+    first = _send(profile_id)
+    _send(profile_id)
+
+    assert first["reply_text"] == "आई, मी ठीक आहे."
+    assert fake_client.voice_cloning.convert_calls[-1]["text"] == "आई, मी ठीक आहे."
+    assert len(fake_client.text.transliterate_calls) == 1
+
+
+def test_name_slot_is_filled_in_the_reply_script(fake_client):
+    profile_id = _ready(fake_client)
+    fake_client.text.transliterations["Aai"] = "आई"
+    fake_client.chat.voice_reply = "{name}, मी ठीक आहे."
+    assert _send(profile_id)["reply_text"] == "आई, मी ठीक आहे."
+
+    english_id = _ready(fake_client, "en-IN")
+    fake_client.chat.voice_reply = "Hello {name}."
+    assert _send(english_id, "Hello")["reply_text"] == "Hello Aai."
+
+
+def test_romanized_reply_is_converted(fake_client):
+    profile_id = _ready(fake_client)
+    fake_client.text.transliterations["Mi thik aahe."] = "मी ठीक आहे."
+    fake_client.chat.voice_reply = "Mi thik aahe."
+
+    assert _send(profile_id)["reply_text"] == "मी ठीक आहे."
+    assert fake_client.voice_cloning.convert_calls[-1]["language_code"] == "mr-IN"
+
+
+def test_failed_conversion_keeps_the_reply(fake_client):
+    profile_id = _ready(fake_client)
+    fake_client.text.transliterate_error = RuntimeError("down")
+    fake_client.chat.voice_reply = "{name}, मी ठीक आहे."
+
+    body = _send(profile_id)
+
+    assert body["reply_text"] == "Aai, मी ठीक आहे."
+    assert body["audio_url"]
 
 
 def test_delete_removes_chunks_and_messages(fake_client):

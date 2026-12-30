@@ -343,19 +343,13 @@ async def retry_voice(
     return _profile_dict(profile)
 
 
-def _speak_language(requested: str | None, profile: VoiceProfile) -> str:
-    if requested in VOICE_CLONE_LANGUAGES:
-        return requested
-    return profile.language_code
-
-
 async def _reply_to_voice_message(
     db: Session,
     profile: VoiceProfile,
     caller: Caller,
     text: str,
-    speak_language: str,
 ) -> dict:
+    """Every conversation stays in the language chosen when the voice was created."""
     history_rows = db.scalars(
         select(VoiceMessage)
         .options(defer(VoiceMessage.audio_data))
@@ -375,12 +369,15 @@ async def _reply_to_voice_message(
         profile.name,
         caller.member.name,
         profile.relation,
+        profile.language_code,
     )
 
     audio = None
     mime = None
     try:
-        audio, mime = await run_in_threadpool(clone_speech, profile.voice_id, answer["reply"], speak_language)
+        audio, mime = await run_in_threadpool(
+            clone_speech, profile.voice_id, answer["reply"], profile.language_code
+        )
     except HTTPException:
         logger.exception("Voice reply audio failed for %s", profile.id)
 
@@ -422,8 +419,7 @@ async def create_voice_message(
         raise HTTPException(400, "Please write a message.")
     if len(text) > 500:
         raise HTTPException(400, "That message is too long.")
-    speak_language = _speak_language(str(payload.get("language_code") or ""), profile)
-    return await _reply_to_voice_message(db, profile, caller, text, speak_language)
+    return await _reply_to_voice_message(db, profile, caller, text)
 
 
 @router.post("/api/voice-profiles/{profile_id}/messages/spoken")
@@ -432,7 +428,6 @@ async def create_spoken_voice_message(
     request: Request,
     profile_id: str,
     file: UploadFile = File(...),
-    language_code: str = Form(""),
     db: Session = Depends(get_db),
     caller: Caller = Depends(require_family),
 ):
@@ -448,22 +443,19 @@ async def create_spoken_voice_message(
         duration = await run_in_threadpool(audio_duration_seconds, path)
     if duration > settings.max_rest_audio_seconds:
         raise HTTPException(413, "Please speak a shorter message.")
-    heard_language = language_code if language_code in VOICE_CLONE_LANGUAGES else profile.language_code
     result = await run_in_threadpool(
         transcribe_short_clip,
         file.filename or f"message{extension}",
         data,
         file.content_type or "application/octet-stream",
-        heard_language,
+        profile.language_code,
     )
     text = " ".join(str(result.get("transcript") or "").split())
     if not text:
         raise HTTPException(400, "Please speak a message.")
     if len(text) > 500:
         raise HTTPException(400, "That message is too long.")
-    detected = str(result.get("language_code") or "")
-    speak_language = _speak_language(detected or heard_language, profile)
-    return await _reply_to_voice_message(db, profile, caller, text, speak_language)
+    return await _reply_to_voice_message(db, profile, caller, text)
 
 
 @router.get("/api/voice-profiles/{profile_id}/messages/{message_id}/audio")

@@ -125,10 +125,10 @@ The app never writes a new tradition as the answer. If the book does not have th
 **Voice** is separate from the family book. Asking the book still plays the elder's original recording. Voice uses a recording only to clone that person's voice, then holds a short conversation.
 
 1. Open **Voice**.
-2. An editor presses **Add a voice**, enters the person's name, who they are to you (for example grandmother), and the language of the recording. Tick **I am a family member and we agree to use this recording and this voice**.
+2. An editor presses **Add a voice**, enters the person's name, who they are to you (for example grandmother), and the language of this voice. Tick **I am a family member and we agree to use this recording and this voice**.
 3. Choose **Upload a file**, or **Record up to 2 minutes now** and read the passage aloud. The clip must be at least 10 seconds and at most 2 minutes. WAV, MP3, M4A, WebM, or OGG.
 4. Press **Create voice**, wait while it is prepared, then listen to the sample sentence. Press **Sounds good — start talking**.
-5. Speak into the microphone, or press **Type** and write a message. A spoken message must be 30 seconds or shorter. The reply follows who they are to you, and it uses the language of your latest message.
+5. Speak into the microphone, or press **Type** and write a message. A spoken message must be 30 seconds or shorter. The reply follows who they are to you, and the whole conversation stays in the language chosen for that voice, whatever language the app is set to.
 6. The screen says **AI, in their voice**. The reply is a conversation in the cloned voice. It is not a page from the family book.
 
 A listener can talk with a ready voice. Only an editor can add a voice, change who they are, or remove one.

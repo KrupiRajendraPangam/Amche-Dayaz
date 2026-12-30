@@ -249,7 +249,7 @@ export default function Voice({ t, canEdit, languageCode }) {
       const response = await apiFetch(`/api/voice-profiles/${profile.id}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, language_code: languageCode }),
+        body: JSON.stringify({ text }),
       })
       if (!response.ok) throw new Error(await errorText(response, t))
       setDraft('')
@@ -270,7 +270,6 @@ export default function Voice({ t, canEdit, languageCode }) {
     try {
       const body = new FormData()
       body.append('file', spokenFile)
-      body.append('language_code', languageCode)
       const response = await apiFetch(`/api/voice-profiles/${profile.id}/messages/spoken`, {
         method: 'POST',
         body,
@@ -320,6 +319,8 @@ export default function Voice({ t, canEdit, languageCode }) {
     setAutoPlayId('')
     loadList()
   }
+
+  const chatLanguage = VOICE_LANGUAGES.find((language) => language.code === profile?.language_code)
 
   const clipForm = (
     <>
@@ -436,6 +437,7 @@ export default function Voice({ t, canEdit, languageCode }) {
                 </option>
               ))}
             </select>
+            <span className="hint">{t('voiceLanguageHint')}</span>
           </label>
           {clipForm}
           <label className="check">
@@ -566,6 +568,9 @@ export default function Voice({ t, canEdit, languageCode }) {
             ))}
           </ol>
           <div className="voice-composer">
+            {chatLanguage && (
+              <p className="hint">{t('voiceChatLanguage', { language: chatLanguage.label })}</p>
+            )}
             <div className="voice-chat-modes">
               <button
                 type="button"
@@ -586,7 +591,7 @@ export default function Voice({ t, canEdit, languageCode }) {
               <>
                 {sending && <p role="status">{t('voiceSending')}</p>}
                 <Recorder
-                  language={languageCode}
+                  language={profile.language_code}
                   maxSeconds={30}
                   t={t}
                   startLabel={t('voiceStartSpeak')}

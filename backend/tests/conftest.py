@@ -82,6 +82,16 @@ class FakeTranslate:
         self.calls = []
         self.error = None
         self.translated_text = "Hello"
+        self.transliterate_calls = []
+        self.transliterations = {}
+        self.transliterate_error = None
+
+    def transliterate(self, **kwargs):
+        self.transliterate_calls.append(kwargs)
+        if self.transliterate_error is not None:
+            raise self.transliterate_error
+        text = kwargs["input"]
+        return SimpleNamespace(transliterated_text=self.transliterations.get(text, text))
 
     def translate(self, **kwargs):
         self.calls.append(kwargs)
@@ -194,6 +204,7 @@ class FakeChat:
         self.voice_reply = "I remember that."
         self.voice_chunk_index = 0
         self.voice_content = None
+        self.voice_replies = []
 
     def completions(self, **kwargs):
         return self.completions_v2(**kwargs)
@@ -208,6 +219,8 @@ class FakeChat:
             system = str(messages[0].get("content") or "")
         if "speaking from a recording they made" in system:
             content = self.voice_content
+            if self.voice_replies:
+                content = json.dumps({"reply": self.voice_replies.pop(0)}, ensure_ascii=False)
             if content is None:
                 content = json.dumps(
                     {"reply": self.voice_reply, "chunk_index": self.voice_chunk_index},
@@ -331,6 +344,7 @@ def family_book(reset_rate_limiter):
 def fake_client(monkeypatch):
     """Replaces the real Sarvam client so no test calls the network or spends credits."""
     client = FakeSarvamClient()
+    sarvam_client._native_name.cache_clear()
     monkeypatch.setattr(sarvam_client, "get_client", lambda: client)
     return client
 

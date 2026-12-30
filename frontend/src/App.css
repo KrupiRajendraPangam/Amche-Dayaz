@@ -1945,6 +1945,14 @@ audio {
   gap: 4px;
 }
 
+.voice-form .field .hint {
+  font-weight: 400;
+}
+
+.voice-composer > .hint {
+  margin: 0;
+}
+
 .voice-passage-card {
   margin: 0 0 16px;
   padding: 14px 16px;

@@ -4,7 +4,14 @@ import pytest
 from fastapi import HTTPException
 from sarvamai.core.api_error import ApiError
 
-from app.sarvam_client import dictate_clip, transcribe_short_clip
+from app.sarvam_client import _address_name, dictate_clip, transcribe_short_clip
+
+
+def test_conversation_uses_the_first_name():
+    assert _address_name("Meera Kamat") == "Meera"
+    assert _address_name("Meera") == "Meera"
+    assert _address_name("Dr. Kamat") == "Dr. Kamat"
+    assert _address_name("M. Kamat") == "M. Kamat"
 
 
 def test_sends_a_saaras_v4_transcribe_request(fake_sarvam):
@@ -18,6 +25,11 @@ def test_sends_a_saaras_v4_transcribe_request(fake_sarvam):
             "language_code": "kok-IN",
         }
     ]
+
+
+def test_drops_the_codec_from_a_browser_content_type(fake_sarvam):
+    transcribe_short_clip("story.webm", b"abc", "audio/webm;codecs=opus", "mr-IN")
+    assert fake_sarvam.calls[0]["file"] == ("story.webm", b"abc", "audio/webm")
 
 
 def test_returns_transcript_language_and_request_id(fake_sarvam):

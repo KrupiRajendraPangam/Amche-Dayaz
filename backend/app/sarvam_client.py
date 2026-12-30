@@ -2,9 +2,11 @@
 
 import base64
 import json
+import logging
 import re
 import tempfile
 import time
+from functools import lru_cache
 from pathlib import Path
 
 import httpx
@@ -14,7 +16,18 @@ from sarvamai.core.api_error import ApiError
 
 from app.audio import join_wav_bytes
 from app.config import get_settings
-from app.languages import APP_LANGUAGES, LANGUAGE_NAMES, VOICE_CLONE_LANGUAGES, dictate_language_code
+from app.languages import (
+    APP_LANGUAGES,
+    LANGUAGE_NAMES,
+    TRANSLITERATE_LANGUAGES,
+    VOICE_CLONE_LANGUAGES,
+    VOICE_PREVIEW_LINES,
+    dictate_language_code,
+    in_voice_script,
+    script_languages,
+)
+
+logger = logging.getLogger("uvicorn.error")
 
 STT_MODEL = "saaras:v4"
 TRANSLATE_MODEL = "sarvam-translate:v1"
@@ -65,6 +78,7 @@ def get_client() -> SarvamAI:
 
 def _raise_for_sarvam_error(error: ApiError, action: str) -> None:
     status = error.status_code
+    logger.warning("Sarvam could not %s (%s): %s", action, status, str(getattr(error, "body", ""))[:500])
     if status == 403:
         raise HTTPException(502, "The Sarvam API key was rejected. Check SARVAM_API_KEY in .env.")
     if status == 402:
@@ -131,6 +145,8 @@ def transcribe_short_clip(filename: str, data: bytes, content_type: str, languag
     """Transcribe a clip of at most 30 seconds with the REST endpoint."""
     if language_code not in STT_LANGUAGES:
         raise HTTPException(400, f"Unsupported language: {language_code}")
+    # Browsers send "audio/webm;codecs=opus", and Sarvam accepts only the bare type.
+    content_type = (content_type or "").split(";")[0].strip().lower() or "application/octet-stream"
     try:
         response = get_client().speech_to_text.transcribe(
             file=(filename, data, content_type),
@@ -511,12 +527,86 @@ def clone_speech(voice_id: str, text: str, language_code: str) -> tuple[bytes, s
     return join_wav_bytes(audio_parts), "audio/wav"
 
 
+NAME_SLOT = "{name}"
+_NAME_SLOT_PATTERN = re.compile(r"\{\s*name\s*\}", re.IGNORECASE)
+
+
+_TITLES = {"mr", "mrs", "ms", "miss", "dr", "shri", "sri", "smt", "prof"}
+
+
+def _address_name(name: str) -> str:
+    """The name used in conversation: the first name, unless it starts with a title or an initial."""
+    parts = (name or "").split()
+    if len(parts) < 2:
+        return " ".join(parts)
+    first = parts[0].rstrip(".")
+    if len(first) < 2 or first.lower() in _TITLES:
+        return " ".join(parts)
+    return parts[0]
+
+
+def _transliterate(text: str, language_code: str) -> str:
+    response = get_client().text.transliterate(
+        input=text,
+        source_language_code="en-IN",
+        target_language_code=language_code,
+        request_options={"timeout_in_seconds": 15},
+    )
+    converted = (getattr(response, "transliterated_text", None) or "").strip()
+    if not converted or not in_voice_script(converted, language_code):
+        raise ValueError("transliteration returned no native script")
+    return converted
+
+
+@lru_cache(maxsize=512)
+def _native_name(name: str, language_code: str) -> str:
+    return _transliterate(name, language_code)
+
+
+def _names_in_native_script(reply: str, names: tuple[str, ...], language_code: str) -> str:
+    """Rewrite saved names the model left in Latin letters."""
+    candidates: set[str] = set()
+    for name in names:
+        name = " ".join((name or "").split())
+        if not re.search(r"[A-Za-z]", name):
+            continue
+        candidates.add(name)
+        candidates.update(part for part in name.split() if len(part) >= 3 and part.isascii() and part.isalpha())
+    for name in sorted(candidates, key=len, reverse=True):
+        pattern = re.compile(rf"(?<![A-Za-z]){re.escape(name)}(?![A-Za-z])", re.IGNORECASE)
+        if pattern.search(reply):
+            native = _native_name(name, language_code)
+            reply = pattern.sub(lambda _match: native, reply)
+    return reply
+
+
+def _speakable_reply(reply: str, language: str, member_name: str, speaker_name: str) -> str:
+    """Fill in the listener's name and write the reply in the script of the voice's language."""
+    name = _address_name(member_name)
+    script = script_languages(_NAME_SLOT_PATTERN.sub("", reply))
+    try:
+        if language != "en-IN" and language in TRANSLITERATE_LANGUAGES:
+            if re.search(r"[A-Za-z]", name) and _NAME_SLOT_PATTERN.search(reply):
+                native = _native_name(name, language)
+                reply = _NAME_SLOT_PATTERN.sub(lambda _match: native, reply)
+            reply = _NAME_SLOT_PATTERN.sub(lambda _match: name, reply)
+            if script:
+                reply = _names_in_native_script(reply, (member_name, speaker_name), language)
+            else:
+                reply = " ".join(_transliterate(piece, language) for piece in split_for_translation(reply, 1000))
+    except Exception as error:
+        logger.warning("Could not convert the voice reply to %s script: %s", language, type(error).__name__)
+    return _NAME_SLOT_PATTERN.sub(lambda _match: name, reply)
+
+
 def voice_chat_prompt(
     speaker_name: str,
     member_name: str,
     relation: str | None,
+    language_code: str,
 ) -> str:
     """Persona for a natural cloned-voice conversation. The relation lines are omitted when unknown."""
+    language = LANGUAGE_NAMES[language_code]
     if relation:
         relation_lines = (
             f"You are their {relation}. "
@@ -524,6 +614,23 @@ def voice_chat_prompt(
         )
     else:
         relation_lines = "Speak warmly and plainly, in the first person. "
+    if language_code == "en-IN":
+        script_lines = ""
+    else:
+        script_lines = (
+            f"The reply will be spoken aloud, so always write {language} in its native script, "
+            f"as in \"{VOICE_PREVIEW_LINES[language_code]}\". "
+            f"Never write {language} in English letters, even when the latest message or the history does. "
+            "Common English words inside a sentence may stay in English letters. "
+        )
+    # The app fills in the name only when it can spell it in the reply's script.
+    fillable = language_code in TRANSLITERATE_LANGUAGES and (
+        language_code != "en-IN" or not script_languages(member_name)
+    )
+    if fillable:
+        name_lines = f"When you do, write {NAME_SLOT} in place of that name and the app fills it in. "
+    else:
+        name_lines = f"When you do, write their first name in {language} script. "
     return (
         f"You are the voice of {speaker_name}, {VOICE_CHAT_MARKER}. "
         "The recording was used only to clone this voice. "
@@ -531,42 +638,23 @@ def voice_chat_prompt(
         f"{relation_lines}"
         "Converse naturally. Greet them, answer what they just said, and follow the last messages. "
         "Do not refuse ordinary talk. "
-        "Reply in the same language as the latest message, one to three short sentences, like a voice note. "
+        f"Always reply in {language}, one to three short sentences, like a voice note. "
+        f"Keep replying in {language} even when the latest message or the history is in another language. "
+        f"{script_lines}"
         f"Use {member_name}'s name naturally, not in every reply. "
+        f"{name_lines}"
+        "Write any other person's name in the same script as the reply, keeping its sound. Do not translate names. "
         "Do not call yourself an AI assistant, and do not claim to be alive or to have new experiences. "
         "Do not present an invented family story as something from the recording. "
         "Return JSON only: {\"reply\": \"<reply>\"}."
     )
 
 
-def reply_in_voice(
-    question: str,
-    history: list[dict],
-    speaker_name: str,
-    member_name: str,
-    relation: str | None = None,
-) -> dict:
-    """Ask Sarvam 105B for a short conversational reply in the cloned voice."""
-    messages = [
-        {
-            "role": "system",
-            "content": voice_chat_prompt(speaker_name, member_name, relation),
-        },
-        {
-            "role": "user",
-            "content": json.dumps(
-                {
-                    "question": question,
-                    "history": history,
-                },
-                ensure_ascii=False,
-            ),
-        },
-    ]
+def _ask_for_voice_reply(system: str, content: str) -> str:
     try:
         response = get_client().chat.completions_v2(
             model=CHAT_MODEL,
-            messages=messages,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": content}],
             reasoning_effort=CHAT_REASONING_EFFORT,
             temperature=0.6,
             max_tokens=CHAT_MAX_TOKENS,
@@ -578,7 +666,36 @@ def reply_in_voice(
     reply = payload.get("reply") if isinstance(payload, dict) else None
     if not isinstance(reply, str) or not reply.strip():
         raise HTTPException(502, "Sarvam returned an empty reply.")
-    return {"reply": reply.strip()}
+    return reply.strip()
+
+
+def reply_in_voice(
+    question: str,
+    history: list[dict],
+    speaker_name: str,
+    member_name: str,
+    relation: str | None,
+    language_code: str,
+) -> dict:
+    """Ask Sarvam 105B for a short conversational reply in the language chosen for this voice."""
+    system = voice_chat_prompt(speaker_name, member_name, relation, language_code)
+    content = json.dumps({"question": question, "history": history}, ensure_ascii=False)
+    reply = _ask_for_voice_reply(system, content)
+
+    if not in_voice_script(_NAME_SLOT_PATTERN.sub("", reply), language_code):
+        language = LANGUAGE_NAMES[language_code]
+        logger.warning("Voice reply was not in the %s script; asking again", language_code)
+        reminder = (
+            f" Your last answer was not in {language} script. "
+            f"This time write the whole reply only in {language}, in the script of "
+            f"\"{VOICE_PREVIEW_LINES[language_code]}\"."
+        )
+        try:
+            reply = _ask_for_voice_reply(system + reminder, content)
+        except HTTPException:
+            logger.warning("Second try for the voice reply failed; keeping the first")
+
+    return {"reply": _speakable_reply(reply, language_code, member_name, speaker_name)}
 
 
 def translate_to_english(text: str, source_language_code: str) -> str:

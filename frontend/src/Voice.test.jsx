@@ -93,6 +93,8 @@ describe('Voice', () => {
     expect(screen.getByText(/at least 10 seconds/)).toBeTruthy()
     expect(screen.getByText(/stops at 2 minutes/)).toBeTruthy()
     expect(screen.getByLabelText('Who are they to you?')).toBeTruthy()
+    expect(screen.getByLabelText(/Language of this voice/).value).toBe('en-IN')
+    expect(screen.getByText(/Every conversation with this voice will be in it/)).toBeTruthy()
   })
 
   it('shows the relation under the name and lets an editor change it', async () => {
@@ -232,8 +234,12 @@ describe('Voice', () => {
     expect(screen.queryByLabelText('Message')).toBeNull()
 
     await userEvent.click(screen.getByRole('button', { name: 'Type' }))
+    expect(screen.getByText('This conversation is in Marathi.')).toBeTruthy()
     expect(screen.getByLabelText('Message')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
+    await userEvent.type(screen.getByLabelText('Message'), 'Hello')
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    const sent = fetch.mock.calls.find((call) => call[0] === '/api/voice-profiles/voice-1/messages')
+    expect(JSON.parse(sent[1].body)).toEqual({ text: 'Hello' })
   })
 
   it('does not play every reply when a conversation is opened', async () => {
