@@ -44,6 +44,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   window.localStorage.clear()
+  delete navigator.mediaDevices
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -240,6 +242,64 @@ describe('Voice', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
     const sent = fetch.mock.calls.find((call) => call[0] === '/api/voice-profiles/voice-1/messages')
     expect(JSON.parse(sent[1].body)).toEqual({ text: 'Hello' })
+  })
+
+  it('clears a spoken take once it is sent and keeps it when sending fails', async () => {
+    class FakeMediaRecorder {
+      static isTypeSupported() {
+        return true
+      }
+      state = 'inactive'
+      mimeType = 'audio/webm'
+      start() {
+        this.state = 'recording'
+      }
+      stop() {
+        this.state = 'inactive'
+        this.ondataavailable?.({ data: new Blob(['audio'], { type: 'audio/webm' }) })
+        this.onstop?.()
+      }
+    }
+    vi.stubGlobal('MediaRecorder', FakeMediaRecorder)
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) },
+    })
+    const voice = { id: 'voice-1', name: 'Aaji', language_code: 'mr-IN', status: 'ready', messages: [] }
+    let fail = true
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        const path = String(url)
+        if (path === '/api/family') return familyResponse()
+        if (path === '/api/recordings') return jsonResponse([])
+        if (path === '/api/voice-profiles') return jsonResponse([voice])
+        if (path === '/api/voice-profiles/voice-1') return jsonResponse({ ...voice })
+        if (path.endsWith('/messages/spoken')) {
+          if (fail) return jsonResponse({ detail: 'Please speak a message.' }, false, 400)
+          voice.messages = [{ id: 'm1', role: 'assistant', text: 'I am well.', audio_url: null }]
+          return jsonResponse({})
+        }
+        return jsonResponse({})
+      }),
+    )
+    await openVoice()
+    await userEvent.click(await screen.findByRole('button', { name: /Aaji/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Start speaking' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Send' }))
+
+    expect(await screen.findByText('Please speak a message.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'OK' }))
+
+    fail = false
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect(await screen.findByText('I am well.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Start speaking' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Speak again' })).toBeNull()
+    expect(document.querySelector('.recorder audio')).toBeNull()
   })
 
   it('does not play every reply when a conversation is opened', async () => {

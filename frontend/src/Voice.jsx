@@ -81,6 +81,7 @@ export default function Voice({ t, canEdit, languageCode }) {
   const [draft, setDraft] = useState('')
   const [chatMode, setChatMode] = useState('speak')
   const [spokenFile, setSpokenFile] = useState(null)
+  const [sentTakes, setSentTakes] = useState(0)
   const [busy, setBusy] = useState(false)
   const [sending, setSending] = useState(false)
   const [autoPlayId, setAutoPlayId] = useState('')
@@ -276,6 +277,8 @@ export default function Voice({ t, canEdit, languageCode }) {
       })
       if (!response.ok) throw new Error(await errorText(response, t))
       setSpokenFile(null)
+      // A new key returns the recorder to its start button. A failed send keeps the take.
+      setSentTakes((count) => count + 1)
       playLatestReply(await loadProfile(profile.id))
     } catch (err) {
       setError(err.message === 'Failed to fetch' ? t('cannotReach') : err.message)
@@ -591,6 +594,7 @@ export default function Voice({ t, canEdit, languageCode }) {
               <>
                 {sending && <p role="status">{t('voiceSending')}</p>}
                 <Recorder
+                  key={sentTakes}
                   language={profile.language_code}
                   maxSeconds={30}
                   t={t}
